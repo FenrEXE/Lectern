@@ -38,7 +38,12 @@ export class MamStatsService {
       stats = null;
     }
     const problem = getSetting(this.o.db, STORED_PROBLEM) || undefined;
-    return { stats, ...(problem ? { problem } : {}), refreshAllowedAt: this.lastAskedAt + REFRESH_GAP_MS };
+    return {
+      configured: this.o.mam.isConfigured(),
+      stats,
+      ...(problem ? { problem } : {}),
+      refreshAllowedAt: this.lastAskedAt + REFRESH_GAP_MS,
+    };
   }
 
   /** Ask MAM now. "manual" refreshes are refused within 5 minutes of the last ask. */

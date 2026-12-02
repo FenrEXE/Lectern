@@ -29,7 +29,7 @@ version plus the rules for working in this repo.
 |---|---|
 | Language | TypeScript (strict) everywhere |
 | Server | Node 22, Fastify, SQLite via better-sqlite3 |
-| Web | Vue 3 + Vite + vue-router, installable as a PWA (later) |
+| Web | Vue 3 + Vite + vue-router, installable on a phone (web app manifest) |
 | Shared | `packages/shared`: types and helpers used by both server and web |
 | Deploy | One Docker image (`ghcr.io/<owner>/lectern`, built by `.github/workflows/image.yml` for amd64 and arm64). The server serves the built web app and the API on one port. Runs as `PUID`/`PGID` (`docker/entrypoint.sh`) |
 | Licence | GPL-3.0-or-later |
@@ -212,11 +212,9 @@ docker build -t lectern .
   requests, which runs out. Set `GOOGLE_BOOKS_API_KEY`. After any "quota
   exceeded" (429, or a 403 that mentions quota), a source rests for an hour
   instead of being retried on every search.
-- Fallback order when importing: Audible data (via Audnexus) for audio, then
-  Google Books, Open Library, Hardcover, the MAM listing, and finally the file's
-  embedded tags.
-- Score every match. When the sources disagree, put the book in a "needs a look"
-  list rather than guessing.
+- On import, the details come from the search step: MAM's listing plus
+  Audible/Google details for that book (ASIN, cover, description). A "needs a
+  look" list for imports isn't built yet.
 
 ## Roadmap (current position in bold)
 

@@ -64,7 +64,7 @@ describe('MAM account stats', () => {
   it('needs sign-in to see the stats', async () => {
     const { app, asAdmin } = await testApp();
     expect((await app.inject({ url: '/api/mam/stats' })).statusCode).toBe(401);
-    expect((await asAdmin({ url: '/api/mam/stats' })).json()).toMatchObject({ stats: null });
+    expect((await asAdmin({ url: '/api/mam/stats' })).json()).toMatchObject({ configured: false, stats: null });
     await app.close();
   });
 });

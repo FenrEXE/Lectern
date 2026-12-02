@@ -1,7 +1,7 @@
 import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import type { AvailabilityResponse, SuggestResponse } from '@lectern/shared';
+import type { AvailabilityResponse } from '@lectern/shared';
 import { testApp } from './helpers.js';
 import { loadConfig } from '../src/config.js';
 import { openMemoryDb } from '../src/db.js';
@@ -314,14 +314,10 @@ describe('availability', () => {
 });
 
 describe('search routes', () => {
-  it('GET /api/suggest needs sign-in, validates and answers', async () => {
+  it('GET /api/search needs sign-in and validates', async () => {
     const { app, asAdmin } = await testApp({}, { fetch: metadataFetch() });
-    expect((await app.inject({ url: '/api/suggest?q=mistborn' })).statusCode).toBe(401);
-    expect((await asAdmin({ url: '/api/suggest?q=a' })).statusCode).toBe(400);
-    const res = await asAdmin({ url: '/api/suggest?q=sandersen%20mistborn&kind=audiobook' });
-    expect(res.statusCode).toBe(200);
-    const body = res.json<SuggestResponse>();
-    expect(body.suggestions[0]?.title).toBe('The Final Empire');
+    expect((await app.inject({ url: '/api/search?q=mistborn' })).statusCode).toBe(401);
+    expect((await asAdmin({ url: '/api/search?q=a' })).statusCode).toBe(400);
     await app.close();
   });
 

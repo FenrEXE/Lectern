@@ -47,7 +47,7 @@ onMounted(async () => {
 </script>
 
 <template>
-  <section v-if="data" class="stats panel" aria-label="MAM account">
+  <section v-if="data?.configured" class="stats panel" aria-label="MAM account">
     <template v-if="stats">
       <div class="stat" :class="`stat--${unsatLevel}`">
         <span class="label">Unsatisfied</span>

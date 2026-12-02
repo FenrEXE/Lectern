@@ -60,24 +60,85 @@ Opening a book from Search costs MAM nothing: its versions came with the search.
 
 ## Layout
 
-There are four tabs along the bottom:
+Five tabs along the bottom:
 
-- **Home:** a search bar, "Continue your series", "New from authors you follow"
-  and "Recently added".
-- **Search:** smart search, with Audiobooks and Ebooks tabs and filters for
-  author, series and narrator.
-- **Library:** what you own, grouped by series.
-- **Downloads:** progress, plus the "needs a look" list.
+- **Home:** MAM ratio and unsatisfied count, a search bar, books on the way,
+  a note when a mousetrap caught something, and recently added books.
+- **Search:** one MAM search, results grouped by book, Audiobooks/Ebooks switch.
+- **Library:** what you've added through Lectern.
+- **Traps:** your mousetraps (found, watching, added).
+- **Downloads:** progress of each Add to Library, with retry.
 
 A small top bar shows the Lectern name and your profile picture, which opens
 **Settings**:
-- **You:** your default (audiobooks or ebooks) and your password.
+- **You:** your default (audiobooks or ebooks), book language and password.
 - **Connections** (admins): MAM, qBittorrent, Audiobookshelf and book
   information, each with a test button. Values from the environment show as
   defaults; saved values can be reset.
 - **Profiles** (admins): add, edit and remove profiles; pick each one's library
-  folders (with a folder browser) and Audiobookshelf libraries.
-- Later, the admin-only **Tidy up** tool.
+  folders (with a folder browser and a hardlink check) and Audiobookshelf
+  libraries.
+- **Tidy up** (admins): see below.
+
+### Profiles and sign-in
+- First run asks for the admin's name and password, plus a one-time setup code
+  from Lectern's log, so a stranger who finds a fresh install can't claim it.
+- The sign-in page shows "Who's reading?" with a tile per profile, then a
+  password. Admins can hide the names (people then type their name).
+- Each profile has its own audiobook and ebook folder and Audiobookshelf
+  library. "Add to Library" files the book into the library of whoever tapped it.
+- Downloads shows your own books; admins can switch to everyone's.
+- Sessions last 30 days and renew while in use. Changing a password signs out
+  your other devices.
+
+### Book page
+- Cover, title, author, narrator and length, plus a series line you can tap
+  ("Mistborn, Book 2") and author links.
+- From Search, the versions MAM has (best first, with format, size, seeders and
+  badges) and **Add to Library**. From an author or series page, MAM is checked
+  for that one book when it opens.
+- Not on MAM yet: **set a mousetrap** (tell me, or add it automatically).
+- The description, with a Read more link.
+
+### Author and series pages
+- Books come from Audible and Google Books. Opened from a book, an author page
+  uses Audible's author ID, so look-alike names (R. Knight, R.J. Knight) don't
+  mix. Other languages are hidden.
+- **Check what's on MAM** does one MAM search for the whole page and marks each
+  book "On MAM" or "Not found on MAM". Only when the button is pressed.
+
+## Audiobooks and ebooks
+
+- A switch at the top picks Audiobooks or Ebooks, and each profile has its own
+  default.
+- Each type has its own folders and import path. Audio goes to an Audiobookshelf
+  audio library. Ebooks are converted to EPUB and go to that person's ebook
+  library.
+- Ebooks get the same metadata matching and filing as audiobooks.
+- The first version only finds and gets books. Delivery to e-readers stays with
+  existing tools.
+
+## Layout
+
+Five tabs along the bottom:
+
+- **Home:** MAM ratio and unsatisfied count, a search bar, books on the way,
+  a note when a mousetrap caught something, and recently added books.
+- **Search:** one MAM search, results grouped by book, Audiobooks/Ebooks switch.
+- **Library:** what you've added through Lectern.
+- **Traps:** your mousetraps (found, watching, added).
+- **Downloads:** progress of each Add to Library, with retry.
+
+A small top bar shows the Lectern name and your profile picture, which opens
+**Settings**:
+- **You:** your default (audiobooks or ebooks), book language and password.
+- **Connections** (admins): MAM, qBittorrent, Audiobookshelf and book
+  information, each with a test button. Values from the environment show as
+  defaults; saved values can be reset.
+- **Profiles** (admins): add, edit and remove profiles; pick each one's library
+  folders (with a folder browser and a hardlink check) and Audiobookshelf
+  libraries.
+- **Tidy up** (admins): see below.
 
 ### Profiles and sign-in
 - First run asks for the admin's name and password, plus a one-time setup code
@@ -110,15 +171,18 @@ A small top bar shows the Lectern name and your profile picture, which opens
   when a normal one exists.
 - These pages never ask MAM. MAM is only checked when you open a book.
 
-## Discovery without hammering MAM
-- Followed authors and new releases are checked in the background once or twice
-  a day, spaced out. Opening the app sends no MAM searches.
-- New releases are found through the metadata sources first. MAM is searched
-  only for those specific titles.
-- Similar books and genre browsing come from the metadata sources and are cached.
-- An **Available** badge marks books that are on MAM, with an option to show
-  only available books.
-- **Watch** a missing book, and Lectern tells you when it turns up.
+## Mousetraps
+Set one from any book that isn't on MAM yet. Lectern checks MAM for it about
+every 12 hours (a background round every 15 minutes checks at most two, with
+its own budget of 50 searches a day), and when the book turns up either
+notifies you (Traps tab, Home) or adds it to your library, as chosen per trap.
+
+## Not built yet
+- New releases from authors you follow, checked through the book info sources
+  first and on MAM only for those titles.
+- The ebook side beyond filing (EPUB conversion, e-reader delivery).
+- Tidy up moving folders into `Author/Series/Book N - Title`.
+- A "needs a look" list for imports Lectern isn't sure about.
 
 ## Covers that load fast
 - Each cover is fetched once, resized (120, 300 or 600 px wide), saved as WebP
@@ -132,9 +196,7 @@ When a download finishes, Lectern:
 1. files the book as `Author/Series/Book N - Title/`, using hardlinks where it can;
 2. writes `metadata.json` with the title, series, number, description and narrator;
 3. saves the correct cover;
-4. tells Audiobookshelf the exact book and triggers a scan.
-
-Books it can't match confidently go to "needs a look" for a one-tap fix.
+4. tells Audiobookshelf to scan, so the book appears straight away.
 
 ## Tidy up (admin only)
 Settings → Tidy up checks an existing Audiobookshelf library book by book
@@ -145,7 +207,12 @@ against Audible (by ASIN when the book has one, otherwise title and author).
 2. Each book shows its changes, e.g. "Series: — → Mistborn #1".
 3. **Fix selected** updates only the ticked books, through Audiobookshelf's API.
    Each book's details are saved first.
-4. **Undo this run** puts every fixed book back.
+4. **Undo this run** puts every fixed book back, or **Undo this book** just one.
+
+The matching rules protect a messy library: series are never renamed for
+spelling ("Paradox" = "Paradox Series"), a book's own name is never dropped
+from its title, narrators and years are only filled when missing, and a match
+from a different series is only offered as "needs a look".
 
 First version: details only (title, author, series and number, narrator, ASIN,
 a missing year or cover). It never touches files. Moving folders into

@@ -22,7 +22,6 @@ import type {
   TidyRunResponse,
   SeriesResponse,
   StatusResponse,
-  SuggestResponse,
 } from '@lectern/shared';
 
 /** Called when the server says "please sign in" (e.g. the session expired). */
@@ -125,9 +124,6 @@ export const api = {
   /** Covers and descriptions for found books, from Audible/Google/Open Library (never MAM). */
   details: (kind: MediaKind, books: Array<{ id: string; title: string; author?: string }>) =>
     post<DetailsResponse>('/api/books/details', { kind, books }),
-
-  suggest: (q: string, kind: MediaKind, signal?: AbortSignal) =>
-    request<SuggestResponse>(`/api/suggest?${new URLSearchParams({ q, kind })}`, { signal }),
 
   /** `id` is Audible's author ID, when known: it keeps look-alike names off the page. */
   author: (name: string, kind: MediaKind, id?: string) =>

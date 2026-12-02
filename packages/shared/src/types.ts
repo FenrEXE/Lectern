@@ -247,6 +247,8 @@ export interface MamStats {
 }
 
 export interface MamStatsResponse {
+  /** False until a MAM session is set (the box is hidden then). */
+  configured: boolean;
   stats: MamStats | null;
   /** Why the last check failed, if it did. The stats shown are then older. */
   problem?: string;
