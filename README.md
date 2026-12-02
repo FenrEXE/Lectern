@@ -25,6 +25,8 @@
   scan, so it appears straight away.
 - **Hardlinks, so seeding keeps working.** No second copy, no extra space.
 - **Author and series pages** in reading order, with one tap to check which books MAM has.
+- **Mousetraps.** Waiting for a book that isn't on MAM yet? Set a mousetrap. Lectern checks
+  about every 12 hours and tells you, or adds it straight away, when it turns up.
 - **Profiles.** Each person signs in and gets their own audiobook and ebook libraries, their
   own qBittorrent category and their own book language.
 - **Tidy up** (admins): checks an existing Audiobookshelf library against Audible and fixes
@@ -50,6 +52,7 @@ Lectern only uses what MAM's API page allows to be automated, and only when you 
 | You press **Check what's on MAM** on an author or series page | One torrent search for the whole page |
 | You open a book from an author or series page without checking first | Up to 3 searches for that book, stopping at the first strong match |
 | You press **Add to Library** | One `.torrent` download, with your session cookie. **Never** a freeleech wedge |
+| About every 12 hours per mousetrap | One torrent search for that book (at most 50 a day for all mousetraps together) |
 | Once an hour | Your own account summary (ratio and unsatisfied count) |
 
 Nothing is sent while you type or when a page opens. Requests go one at a time, at least

@@ -24,6 +24,8 @@ import { requestRoutes } from './routes/requests.js';
 import { searchRoutes } from './routes/search.js';
 import { tidyRoutes } from './routes/tidy.js';
 import { TidyService } from './tidy/service.js';
+import { MousetrapService } from './mousetrap/service.js';
+import { mousetrapRoutes } from './routes/mousetraps.js';
 import { MamStatsService } from './mam/stats.js';
 import { mamStatsRoutes } from './routes/mamStats.js';
 import { Settings } from './settings.js';
@@ -49,6 +51,8 @@ export interface AppOptions {
   watchDownloads?: boolean;
   /** Fixed first-run setup code, for tests. Normally random and printed in the log. */
   setupCode?: string;
+  /** Mousetrap options, for tests (fake clock and randomness). */
+  mousetraps?: { now?: () => number; random?: () => number };
   /** Tidy up options, for tests (no pauses). */
   tidy?: { sleep?: (ms: number) => Promise<void> };
 }
@@ -57,6 +61,8 @@ declare module 'fastify' {
   interface FastifyInstance {
     /** Exposed so tests can wait for a Tidy up job to finish. */
     tidy: TidyService;
+    /** Exposed so tests can run a background round directly. */
+    mousetraps: MousetrapService;
   }
 }
 
@@ -92,6 +98,9 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
   tidy.markInterrupted();
   tidyRoutes(app, tidy);
   app.decorate('tidy', tidy);
+  const mousetraps = new MousetrapService({ db: opts.db, mam, requests, users, log: app.log, ...opts.mousetraps });
+  mousetrapRoutes(app, mousetraps);
+  app.decorate('mousetraps', mousetraps);
   const mamStats = new MamStatsService({ db: opts.db, mam, log: app.log });
   mamStatsRoutes(app, mamStats);
 
@@ -99,10 +108,12 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
   if (opts.watchDownloads !== false) {
     requests.start();
     mamStats.start();
+    mousetraps.start();
   }
   app.addHook('onClose', async () => {
     requests.stop();
     mamStats.stop();
+    mousetraps.stop();
   });
 
   // Clear out expired cache entries and sign-in sessions hourly.

@@ -102,6 +102,27 @@ const migrations: string[] = [
   );
   CREATE INDEX tidy_items_run ON tidy_items (run_id, status);
   `,
+  // 6: mousetraps: books someone is waiting for on MAM
+  `
+  CREATE TABLE mousetraps (
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id       INTEGER NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+    kind          TEXT NOT NULL,
+    book          TEXT NOT NULL,
+    mode          TEXT NOT NULL DEFAULT 'notify',
+    status        TEXT NOT NULL DEFAULT 'watching',
+    torrent       TEXT,
+    request_id    INTEGER,
+    message       TEXT,
+    checks        INTEGER NOT NULL DEFAULT 0,
+    last_checked  INTEGER,
+    next_check    INTEGER NOT NULL,
+    found_at      INTEGER,
+    created_at    INTEGER NOT NULL
+  );
+  CREATE INDEX mousetraps_due ON mousetraps (status, next_check);
+  CREATE INDEX mousetraps_user ON mousetraps (user_id);
+  `,
 ];
 
 /** Open (or create) the database and bring its schema up to date. */

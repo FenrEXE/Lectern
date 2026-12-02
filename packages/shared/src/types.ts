@@ -383,3 +383,42 @@ export interface TidyRunResponse {
   run: TidyRun | null;
   items: TidyItem[];
 }
+
+// ── Mousetraps: books someone is waiting for on MAM ──
+
+/** notify: tell me when it turns up. auto: add it to my library straight away. */
+export type MousetrapMode = 'notify' | 'auto';
+
+/**
+ * watching: checked about every 12 hours.
+ * found: it's on MAM now (Add it from the trap). added: auto-added.
+ * paused: not checked until resumed.
+ */
+export type MousetrapStatus = 'watching' | 'found' | 'added' | 'paused';
+
+export interface Mousetrap {
+  id: number;
+  kind: MediaKind;
+  book: Book;
+  mode: MousetrapMode;
+  status: MousetrapStatus;
+  /** The best torrent, once found. */
+  torrent?: MamTorrent;
+  /** The Add to Library request, once added. */
+  requestId?: number;
+  /** The last problem, if a check or an auto-add didn't work. */
+  message?: string;
+  checks: number;
+  lastChecked?: number;
+  nextCheck: number;
+  foundAt?: number;
+  createdAt: number;
+  /** For admins viewing everyone's: whose it is. */
+  userName?: string;
+}
+
+export interface MousetrapsResponse {
+  traps: Mousetrap[];
+  /** How many checks MAM may get today for mousetraps, and how many are used. */
+  budget: { used: number; limit: number };
+}

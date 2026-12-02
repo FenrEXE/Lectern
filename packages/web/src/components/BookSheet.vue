@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue';
 import { RouterLink } from 'vue-router';
-import type { AvailabilityResponse, Book, LibraryRequest, MamTorrent, MediaKind } from '@lectern/shared';
+import type { AvailabilityResponse, Book, LibraryRequest, MamTorrent, MediaKind, Mousetrap, MousetrapMode } from '@lectern/shared';
 import { api } from '../api';
 import { duration, joinNames, seriesLabel } from '../format';
 import BookCover from './BookCover.vue';
@@ -35,6 +35,23 @@ async function add(t: MamTorrent): Promise<void> {
     addError.value = (err as Error).message;
   } finally {
     adding.value = undefined;
+  }
+}
+
+// Not on MAM yet: set a mousetrap, which checks about every 12 hours.
+const trap = ref<Mousetrap>();
+const trapError = ref<string>();
+const settingTrap = ref(false);
+
+async function setTrap(mode: MousetrapMode): Promise<void> {
+  settingTrap.value = true;
+  trapError.value = undefined;
+  try {
+    trap.value = await api.setMousetrap(props.book, props.kind, mode);
+  } catch (err) {
+    trapError.value = (err as Error).message;
+  } finally {
+    settingTrap.value = false;
   }
 }
 
@@ -78,6 +95,8 @@ watch(
   () => {
     added.value = undefined;
     addError.value = undefined;
+    trap.value = undefined;
+    trapError.value = undefined;
     void check();
   },
 );
@@ -187,7 +206,22 @@ function onBackdrop(e: MouseEvent): void {
               </li>
             </ul>
           </template>
-          <p v-else class="notice">Not on MAM yet.</p>
+          <div v-else class="trap-box">
+            <p class="notice">Not on MAM yet.</p>
+            <div v-if="trap" class="added" role="status">
+              <strong>Mousetrap set.</strong>
+              {{ trap.mode === 'auto' ? 'It’ll be added to your library when it turns up.' : 'You’ll see it under Traps when it turns up.' }}
+              <RouterLink to="/mousetraps" @click="dialog?.close()">See Traps</RouterLink>
+            </div>
+            <template v-else>
+              <p class="muted small">Set a mousetrap: Lectern checks MAM for it about every 12 hours.</p>
+              <div class="trap-buttons">
+                <button type="button" class="primary" :disabled="settingTrap" @click="setTrap('notify')">Tell me when it’s on MAM</button>
+                <button type="button" class="get trap-auto" :disabled="settingTrap" @click="setTrap('auto')">Add it automatically</button>
+              </div>
+            </template>
+            <p v-if="trapError" class="notice">{{ trapError }}</p>
+          </div>
 
           <template v-if="availability.others.length">
             <button type="button" class="link" :aria-expanded="showOthers" @click="showOthers = !showOthers">
@@ -425,4 +459,11 @@ h3 {
 @media (prefers-color-scheme: dark) {
   .series, .link { color: #8fbf9f; }
 }
+.trap-buttons {
+  display: grid;
+  gap: 8px;
+}
+
+.trap-buttons .primary { margin-top: 0; }
+.trap-auto { width: 100%; }
 </style>

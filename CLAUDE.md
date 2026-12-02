@@ -86,6 +86,14 @@ docker build -t lectern .
   summary `GET /jsonLoad.php?snatch_summary` (ratio and unsatisfied count).
   Anything else (and anything that "impacts the site negatively") can cost the
   account.
+- **Mousetraps** (`mousetrap/service.ts`, the Traps tab): books someone is
+  waiting for. Each is checked with one MAM search (title + surname, from the
+  shared cache when possible) about every 12 hours ± 1 hour, by a background
+  round every 15 minutes that checks at most 2. Mousetraps have their own
+  budget of 50 MAM searches a day inside the overall 150; with many traps,
+  checks simply stretch out. Only a clear match (score ≥ 0.85, the owner's
+  language) springs a trap; then it notifies or auto-adds (per trap).
+  "Check now" is allowed every 30 minutes per trap.
 - Account stats (`mam/stats.ts`): asked hourly in the background, and by a
   Refresh button at most every 5 minutes for the whole server. Pages only read
   the saved copy, never MAM. Ratio is worked out from the byte counts.
@@ -222,8 +230,8 @@ docker build -t lectern .
 5. The new UI and cover caching (small WebP thumbnails), installable on a
    phone ✅ (offline support later)
 6. Profiles with sign-in and separate libraries per person, and an admin
-   Settings panel for all connections ✅. Still to do: the ebook side, a watch
-   list, new releases
+   Settings panel for all connections ✅. Mousetraps (watch list) ✅. Still to
+   do: the ebook side, new releases
 7. Tidy up: an admin-only tool that fixes existing Audiobookshelf libraries
    (dry run + undo). Details ✅ (built, to test on a real library); folders later
 8. Polish, a one-command install and docs, then check with MAM before sharing.

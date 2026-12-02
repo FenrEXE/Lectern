@@ -12,6 +12,7 @@ const router = useRouter();
 const query = ref('');
 const status = ref<StatusResponse>();
 const recent = ref<LibraryRequest[]>([]);
+const trapsFound = ref(0);
 
 const serviceNames: Record<keyof StatusResponse['services'], string> = {
   mam: 'MyAnonamouse',
@@ -38,9 +39,10 @@ function search(): void {
 }
 
 onMounted(async () => {
-  const [s, r] = await Promise.allSettled([api.status(), api.requests()]);
+  const [s, r, t] = await Promise.allSettled([api.status(), api.requests(), api.mousetraps()]);
   if (s.status === 'fulfilled') status.value = s.value;
   if (r.status === 'fulfilled') recent.value = r.value;
+  if (t.status === 'fulfilled') trapsFound.value = t.value.traps.filter((x) => x.status === 'found').length;
 });
 </script>
 
@@ -74,6 +76,12 @@ onMounted(async () => {
   <section v-else-if="status && !status.canAdd.audiobook && !status.canAdd.ebook" class="panel notice">
     <p>You can search, but adding books isn’t set up for your profile yet. {{ isAdmin ? 'Set your library folders in Settings → Profiles.' : 'Ask an admin to set your library.' }}</p>
   </section>
+
+  <RouterLink v-if="trapsFound" to="/mousetraps" class="panel progress progress--found">
+    <span class="dot" aria-hidden="true" />
+    A mousetrap caught {{ trapsFound === 1 ? 'a book' : `${trapsFound} books` }}
+    <span class="arrow" aria-hidden="true">›</span>
+  </RouterLink>
 
   <RouterLink v-if="inProgress" to="/downloads" class="panel progress">
     <span class="dot" aria-hidden="true" />
@@ -165,6 +173,8 @@ onMounted(async () => {
   border-radius: 50%;
   background: #b9832b;
 }
+
+.progress--found .dot { background: #3e8a5c; }
 
 .progress .arrow {
   margin-left: auto;

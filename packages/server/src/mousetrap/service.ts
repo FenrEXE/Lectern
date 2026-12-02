@@ -1,0 +1,298 @@
+// Mousetraps: books someone is waiting for. Each trap is checked against MAM
+// about every 12 hours, in the background, a couple at a time. When the book
+// turns up, the trap either tells its owner (notify) or adds the book to their
+// library straight away (auto).
+//
+// Polite by design:
+//  - one MAM search per check (title + the author's surname), answered from the
+//    shared 3-hour cache when someone searched it recently;
+//  - at most CHECKS_PER_TICK checks every TICK_MS, spread out with random
+//    jitter so traps don't all fall due together;
+//  - mousetraps have their own daily budget (TRAP_DAILY_LIMIT) inside Lectern's
+//    overall MAM limit, so people searching by hand are never crowded out.
+//    With many traps, checks simply stretch out further than 12 hours.
+import {
+  languageId,
+  languageMatches,
+  type Book,
+  type MamTorrent,
+  type MediaKind,
+  type Mousetrap,
+  type MousetrapMode,
+  type MousetrapsResponse,
+  type MousetrapStatus,
+} from '@lectern/shared';
+import { getSetting, setSetting, type Db } from '../db.js';
+import type { UserStore } from '../auth/users.js';
+import type { MamClient } from '../mam/client.js';
+import { MamError } from '../mam/parse.js';
+import type { RequestService } from '../requests/service.js';
+import { buildQueries, rankTorrents, scoreTorrent } from '../search/availability.js';
+
+const HOUR = 60 * 60 * 1000;
+export const CHECK_EVERY_MS = 12 * HOUR;
+const JITTER_MS = HOUR;
+export const TICK_MS = 15 * 60 * 1000;
+export const CHECKS_PER_TICK = 2;
+export const TRAP_DAILY_LIMIT = 50;
+/** "Check now" can't be pressed again for this long. */
+export const MANUAL_GAP_MS = 30 * 60 * 1000;
+/** After a failed check (VPN down, session expired...), try again this much later. */
+const RETRY_MS = HOUR;
+/** Only a clear match springs the trap. */
+const STRONG_MATCH = 0.85;
+const MAX_TRAPS_PER_PERSON = 200;
+
+export class MousetrapError extends Error {
+  constructor(
+    message: string,
+    readonly statusCode = 400,
+  ) {
+    super(message);
+  }
+}
+
+interface Row {
+  id: number;
+  user_id: number;
+  kind: MediaKind;
+  book: string;
+  mode: MousetrapMode;
+  status: MousetrapStatus;
+  torrent: string | null;
+  request_id: number | null;
+  message: string | null;
+  checks: number;
+  last_checked: number | null;
+  next_check: number;
+  found_at: number | null;
+  created_at: number;
+  user_name?: string | null;
+}
+
+const toTrap = (r: Row): Mousetrap => ({
+  id: r.id,
+  kind: r.kind,
+  book: JSON.parse(r.book) as Book,
+  mode: r.mode,
+  status: r.status,
+  torrent: r.torrent ? (JSON.parse(r.torrent) as MamTorrent) : undefined,
+  requestId: r.request_id ?? undefined,
+  message: r.message ?? undefined,
+  checks: r.checks,
+  lastChecked: r.last_checked ?? undefined,
+  nextCheck: r.next_check,
+  foundAt: r.found_at ?? undefined,
+  createdAt: r.created_at,
+  userName: r.user_name ?? undefined,
+});
+
+export interface MousetrapDeps {
+  db: Db;
+  mam: MamClient;
+  requests: RequestService;
+  users: UserStore;
+  now?: () => number;
+  random?: () => number;
+  log?: { info: (obj: object, msg: string) => void; warn: (obj: object, msg: string) => void };
+}
+
+export class MousetrapService {
+  private timer?: ReturnType<typeof setInterval>;
+  private ticking = false;
+
+  constructor(private readonly o: MousetrapDeps) {}
+
+  private now(): number {
+    return (this.o.now ?? Date.now)();
+  }
+
+  /** About 12 hours from now, give or take up to an hour, so checks spread out. */
+  private nextCheckTime(): number {
+    const jitter = ((this.o.random ?? Math.random)() * 2 - 1) * JITTER_MS;
+    return this.now() + CHECK_EVERY_MS + jitter;
+  }
+
+  // ── Daily budget ──
+
+  private budgetKey(): string {
+    return `mousetrap.checks.${new Date(this.now()).toISOString().slice(0, 10)}`;
+  }
+
+  budget(): { used: number; limit: number } {
+    return { used: Number(getSetting(this.o.db, this.budgetKey()) ?? 0), limit: TRAP_DAILY_LIMIT };
+  }
+
+  private spendBudget(): void {
+    setSetting(this.o.db, this.budgetKey(), String(this.budget().used + 1));
+  }
+
+  // ── Managing traps ──
+
+  list(userId?: number): MousetrapsResponse {
+    const select = `SELECT mousetraps.*, users.name AS user_name FROM mousetraps JOIN users ON users.id = mousetraps.user_id`;
+    // Found first (they need attention), then watching, newest first.
+    const order = `ORDER BY CASE mousetraps.status WHEN 'found' THEN 0 WHEN 'watching' THEN 1 WHEN 'added' THEN 2 ELSE 3 END, mousetraps.id DESC`;
+    const rows = (
+      userId === undefined
+        ? this.o.db.prepare(`${select} ${order}`).all()
+        : this.o.db.prepare(`${select} WHERE mousetraps.user_id = ? ${order}`).all(userId)
+    ) as Row[];
+    return { traps: rows.map(toTrap), budget: this.budget() };
+  }
+
+  /** How many traps have found something for this person and wait for them. */
+  foundCount(userId: number): number {
+    return (
+      this.o.db.prepare("SELECT COUNT(*) AS n FROM mousetraps WHERE user_id = ? AND status = 'found'").get(userId) as { n: number }
+    ).n;
+  }
+
+  private row(id: number, userId: number, isAdmin: boolean): Row {
+    const row = this.o.db.prepare('SELECT * FROM mousetraps WHERE id = ?').get(id) as Row | undefined;
+    if (!row || (row.user_id !== userId && !isAdmin)) throw new MousetrapError('No such mousetrap.', 404);
+    return row;
+  }
+
+  get(id: number, userId: number, isAdmin = false): Mousetrap {
+    return toTrap(this.row(id, userId, isAdmin));
+  }
+
+  create(userId: number, input: { kind: MediaKind; book: Book; mode: MousetrapMode }): Mousetrap {
+    const same = (this.o.db.prepare('SELECT * FROM mousetraps WHERE user_id = ? AND kind = ?').all(userId, input.kind) as Row[]).find((r) => {
+      const b = JSON.parse(r.book) as Book;
+      return b.title.toLowerCase() === input.book.title.toLowerCase() && (b.authors[0] ?? '') === (input.book.authors[0] ?? '');
+    });
+    if (same) return toTrap(same);
+    const count = (this.o.db.prepare('SELECT COUNT(*) AS n FROM mousetraps WHERE user_id = ?').get(userId) as { n: number }).n;
+    if (count >= MAX_TRAPS_PER_PERSON) throw new MousetrapError(`You can have up to ${MAX_TRAPS_PER_PERSON} mousetraps.`);
+    const { lastInsertRowid } = this.o.db
+      .prepare('INSERT INTO mousetraps (user_id, kind, book, mode, next_check, created_at) VALUES (?, ?, ?, ?, ?, ?)')
+      .run(userId, input.kind, JSON.stringify(input.book), input.mode, this.nextCheckTime(), this.now());
+    return this.get(Number(lastInsertRowid), userId);
+  }
+
+  update(id: number, userId: number, isAdmin: boolean, changes: { mode?: MousetrapMode; paused?: boolean }): Mousetrap {
+    const row = this.row(id, userId, isAdmin);
+    if (changes.mode) this.o.db.prepare('UPDATE mousetraps SET mode = ? WHERE id = ?').run(changes.mode, id);
+    if (changes.paused === true && row.status === 'watching') {
+      this.o.db.prepare("UPDATE mousetraps SET status = 'paused' WHERE id = ?").run(id);
+    }
+    if (changes.paused === false && row.status === 'paused') {
+      this.o.db.prepare("UPDATE mousetraps SET status = 'watching', next_check = ? WHERE id = ?").run(this.nextCheckTime(), id);
+    }
+    return this.get(id, userId, isAdmin);
+  }
+
+  remove(id: number, userId: number, isAdmin: boolean): void {
+    this.row(id, userId, isAdmin);
+    this.o.db.prepare('DELETE FROM mousetraps WHERE id = ?').run(id);
+  }
+
+  // ── Checking ──
+
+  /** "Check now", pressed by a person: at most every 30 minutes per trap. */
+  async checkNow(id: number, userId: number, isAdmin: boolean): Promise<Mousetrap> {
+    const row = this.row(id, userId, isAdmin);
+    if (row.status !== 'watching' && row.status !== 'paused') return toTrap(row);
+    if (row.last_checked && this.now() - row.last_checked < MANUAL_GAP_MS) {
+      const minutes = Math.ceil((MANUAL_GAP_MS - (this.now() - row.last_checked)) / 60_000);
+      throw new MousetrapError(`Checked a moment ago. Try again in ${minutes} minute${minutes === 1 ? '' : 's'}.`, 429);
+    }
+    await this.check(row);
+    return this.get(id, userId, isAdmin);
+  }
+
+  /** The background round: the next few traps that are due, if today's budget allows. */
+  async tick(): Promise<void> {
+    if (this.ticking || !this.o.mam.isConfigured()) return;
+    this.ticking = true;
+    try {
+      const due = this.o.db
+        .prepare("SELECT * FROM mousetraps WHERE status = 'watching' AND next_check <= ? ORDER BY next_check LIMIT ?")
+        .all(this.now(), CHECKS_PER_TICK) as Row[];
+      for (const row of due) {
+        if (this.budget().used >= TRAP_DAILY_LIMIT) break;
+        await this.check(row);
+      }
+    } finally {
+      this.ticking = false;
+    }
+  }
+
+  private async check(row: Row): Promise<void> {
+    const book = JSON.parse(row.book) as Book;
+    const query = buildQueries(book)[0];
+    if (!query) return;
+    const language = this.o.users.get(row.user_id)?.language ?? 'english';
+
+    let found: MamTorrent[];
+    try {
+      // A cached answer costs MAM nothing, so only real requests use the budget.
+      if (!this.o.mam.cachedSearch(query, row.kind)) this.spendBudget();
+      const torrents = await this.o.mam.search(query, row.kind);
+      found = rankTorrents(
+        row.kind,
+        torrents
+          .filter((t) => languageMatches(languageId(t.language), language))
+          .map((t) => ({ ...t, matchScore: scoreTorrent(book, t) }))
+          .filter((t) => t.matchScore >= STRONG_MATCH),
+      );
+    } catch (err) {
+      const message = err instanceof MamError ? err.message : `Couldn’t check: ${(err as Error).message}`;
+      this.o.db
+        .prepare('UPDATE mousetraps SET message = ?, last_checked = ?, next_check = ? WHERE id = ?')
+        .run(message, this.now(), this.now() + RETRY_MS, row.id);
+      return;
+    }
+
+    const checks = row.checks + 1;
+    // Prefer a single book over a pack of several.
+    const best = found.find((t) => !t.collection) ?? found[0];
+    if (!best) {
+      this.o.db
+        .prepare('UPDATE mousetraps SET checks = ?, last_checked = ?, next_check = ?, message = NULL WHERE id = ?')
+        .run(checks, this.now(), this.nextCheckTime(), row.id);
+      return;
+    }
+
+    this.o.db
+      .prepare("UPDATE mousetraps SET status = 'found', torrent = ?, found_at = ?, checks = ?, last_checked = ?, message = NULL WHERE id = ?")
+      .run(JSON.stringify(best), this.now(), checks, this.now(), row.id);
+    this.o.log?.info({ trap: row.id, torrent: best.id }, 'Mousetrap found a book');
+    if (row.mode === 'auto') await this.addFound(row.id);
+  }
+
+  /** Add a found book to its owner's library (automatically, or when they tap Add). */
+  async addFound(id: number, userId?: number, isAdmin = false): Promise<Mousetrap> {
+    const row = userId === undefined
+      ? (this.o.db.prepare('SELECT * FROM mousetraps WHERE id = ?').get(id) as Row)
+      : this.row(id, userId, isAdmin);
+    if (row.status !== 'found' || !row.torrent) throw new MousetrapError('This mousetrap hasn’t found anything yet.');
+    const torrent = JSON.parse(row.torrent) as MamTorrent;
+    try {
+      const request = await this.o.requests.create({
+        kind: row.kind,
+        book: JSON.parse(row.book) as Book,
+        torrentId: torrent.id,
+        torrentTitle: torrent.title,
+        userId: row.user_id,
+      });
+      this.o.db.prepare("UPDATE mousetraps SET status = 'added', request_id = ?, message = NULL WHERE id = ?").run(request.id, id);
+    } catch (err) {
+      // Stays "found", so the owner sees it and can try again.
+      this.o.db.prepare('UPDATE mousetraps SET message = ? WHERE id = ?').run(`Found, but couldn’t add it: ${(err as Error).message}`, id);
+      if (userId !== undefined) throw new MousetrapError((err as Error).message);
+    }
+    return toTrap(this.o.db.prepare('SELECT * FROM mousetraps WHERE id = ?').get(id) as Row);
+  }
+
+  start(): void {
+    this.timer = setInterval(() => void this.tick(), TICK_MS);
+    this.timer.unref();
+  }
+
+  stop(): void {
+    if (this.timer) clearInterval(this.timer);
+  }
+}

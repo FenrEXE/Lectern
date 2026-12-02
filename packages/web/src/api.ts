@@ -9,6 +9,9 @@ import type {
   MamTorrent,
   MediaKind,
   MeResponse,
+  Mousetrap,
+  MousetrapMode,
+  MousetrapsResponse,
   Profile,
   ProfileLibrary,
   OnMamRequest,
@@ -167,6 +170,33 @@ export const api = {
     }),
 
   retry: (id: number) => post<LibraryRequest>(`/api/requests/${id}/retry`),
+
+  // ── Mousetraps: books you're waiting for on MAM ──
+  mousetraps: (everyone = false) => request<MousetrapsResponse>(`/api/mousetraps${everyone ? '?all=1' : ''}`),
+  setMousetrap: (book: Book, kind: MediaKind, mode: MousetrapMode) =>
+    post<Mousetrap>('/api/mousetraps', {
+      kind,
+      mode,
+      book: {
+        title: book.title,
+        subtitle: book.subtitle,
+        authors: book.authors,
+        narrators: book.narrators,
+        series: book.series,
+        description: book.description,
+        asin: book.asin,
+        isbn: book.isbn,
+        publishedYear: book.publishedYear,
+        durationMinutes: book.durationMinutes,
+        coverUrl: book.coverUrl,
+        language: book.language,
+      },
+    }),
+  changeMousetrap: (id: number, changes: { mode?: MousetrapMode; paused?: boolean }) =>
+    request<Mousetrap>(`/api/mousetraps/${id}`, { method: 'PATCH', body: JSON.stringify(changes) }),
+  removeMousetrap: (id: number) => request<{ ok: true }>(`/api/mousetraps/${id}`, { method: 'DELETE' }),
+  checkMousetrap: (id: number) => post<Mousetrap>(`/api/mousetraps/${id}/check`),
+  addFromMousetrap: (id: number) => post<Mousetrap>(`/api/mousetraps/${id}/add`),
 
   // ── Admin ──
   admin: {

@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { computed } from 'vue';
+import { computed, ref, watch } from 'vue';
 import { RouterLink, RouterView, useRoute } from 'vue-router';
 import { initials } from './format';
+import { api } from './api';
 import { me } from './session';
 
 // A slim top bar (name + your profile) and a bottom tab bar, like Audible's.
@@ -13,8 +14,25 @@ const tabs = [
   { to: '/', label: 'Home', icon: 'M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z' },
   { to: '/search', label: 'Search', icon: 'M11 4a7 7 0 1 1 0 14 7 7 0 0 1 0-14zM21 21l-5-5' },
   { to: '/library', label: 'Library', icon: 'M4 4h4v16H4zM10 4h4v16h-4zM16 5l3.8-1 3 15.5-3.8 1z' },
+  { to: '/mousetraps', label: 'Traps', icon: 'M3 18h18v3H3zM5 18V9h14v9M5 9l7 5 7-5M15 6a2 2 0 1 1 3 0' },
   { to: '/downloads', label: 'Downloads', icon: 'M12 3v12M7 10l5 5 5-5M4 21h16' },
 ];
+
+// A dot on Traps when a mousetrap has found something. Refreshed on each page
+// change (Lectern only; this never contacts MAM).
+const trapsFound = ref(0);
+watch(
+  () => [route.fullPath, me.value?.id],
+  async () => {
+    if (!me.value) return;
+    try {
+      trapsFound.value = (await api.mousetraps()).traps.filter((t) => t.status === 'found').length;
+    } catch {
+      trapsFound.value = 0;
+    }
+  },
+  { immediate: true },
+);
 </script>
 
 <template>
@@ -52,6 +70,7 @@ const tabs = [
           />
         </svg>
         <span>{{ tab.label }}</span>
+        <span v-if="tab.to === '/mousetraps' && trapsFound" class="tab__dot" :aria-label="`${trapsFound} found`">{{ trapsFound }}</span>
       </RouterLink>
     </nav>
   </div>
@@ -118,7 +137,7 @@ const tabs = [
   inset: auto 0 0 0;
   z-index: 5;
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: repeat(5, 1fr);
   height: calc(var(--tabbar-h) + env(safe-area-inset-bottom));
   padding-bottom: env(safe-area-inset-bottom);
   background: var(--surface);
@@ -135,6 +154,24 @@ const tabs = [
   font-size: 12px;
   color: var(--text-muted);
   text-decoration: none;
+}
+
+.tab { position: relative; }
+
+.tab__dot {
+  position: absolute;
+  top: 4px;
+  left: calc(50% + 6px);
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 18px;
+  text-align: center;
+  color: var(--accent-text);
+  background: #b3412f;
+  border-radius: 999px;
 }
 
 .tab--active {
