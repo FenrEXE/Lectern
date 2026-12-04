@@ -8,7 +8,7 @@
 //
 // Everything is saved in the database, so a restart picks up where it left off.
 import path from 'node:path';
-import type { Book, LibraryRequest, MediaKind, Profile, ProfileLibrary, RequestStatus } from '@lectern/shared';
+import type { Book, LibraryRequest, MamStats, MediaKind, Profile, ProfileLibrary, RequestStatus } from '@lectern/shared';
 import type { AbsClient } from '../audiobookshelf/client.js';
 import type { UserStore } from '../auth/users.js';
 import { readConfig, type ConfigSource } from '../config.js';
@@ -18,6 +18,7 @@ import { chooseFiles, importBook } from '../library/importer.js';
 import type { MamClient } from '../mam/client.js';
 import { MamError } from '../mam/parse.js';
 import { hasError, isFinished, QbError, type QbClient } from '../qbittorrent/client.js';
+import { checkAccount, pendingSince, type AccountCheckInput, type AccountProblem } from './accountCheck.js';
 import { torrentInfoHash, TorrentFileError } from '../torrent/torrentFile.js';
 
 const WATCH_EVERY_MS = 10_000;
@@ -62,6 +63,8 @@ export class RequestError extends Error {
   constructor(
     message: string,
     readonly statusCode = 400,
+    /** 'account-check': the MAM account check said no; the person may add anyway. */
+    readonly code?: 'account-check',
   ) {
     super(message);
   }
@@ -76,6 +79,8 @@ export interface RequestServiceOptions {
   mam: MamClient;
   qb: QbClient;
   abs: AbsClient;
+  /** The MAM account's last saved numbers (never asks MAM). */
+  stats?: () => MamStats | null;
   log?: { info: (obj: object, msg: string) => void; warn: (obj: object, msg: string) => void };
   /** For tests: replaceable sleep. */
   sleep?: (ms: number) => Promise<void>;
@@ -151,6 +156,19 @@ export class RequestService {
     return row && toRequest(row);
   }
 
+  /**
+   * Reasons the MAM account shouldn't download this torrent right now (see
+   * accountCheck.ts). Uses saved numbers only, so it never asks MAM.
+   */
+  accountProblems(
+    torrent: { sizeBytes?: number; freeleech?: boolean },
+    rules: Pick<AccountCheckInput, 'unsatReserve' | 'minRatio' | 'requireStats'> = {},
+  ): AccountProblem[] {
+    const stats = this.o.stats?.() ?? null;
+    const pending = stats ? pendingSince(this.o.db, stats.checkedAt) : { count: 0, bytes: 0 };
+    return checkAccount({ stats, pending, torrent, ...rules });
+  }
+
   /** Start an "Add to Library". Returns straight away; the work continues in the background. */
   async create(input: {
     kind: MediaKind;
@@ -158,6 +176,10 @@ export class RequestService {
     torrentId: string;
     torrentTitle: string;
     userId?: number;
+    sizeBytes?: number;
+    freeleech?: boolean;
+    /** Skip the account check: the person read the warning and chose "Add anyway". */
+    force?: boolean;
   }): Promise<LibraryRequest> {
     if (!this.libraryFor(input.userId, input.kind).dir) {
       throw new RequestError(
@@ -175,13 +197,28 @@ export class RequestService {
       .get(input.torrentId, input.userId ?? null) as Row | undefined;
     if (existing) return this.get(existing.id)!;
 
+    if (!input.force) {
+      const problems = this.accountProblems(input);
+      if (problems.length) throw new RequestError(problems.map((p) => p.message).join(' '), 409, 'account-check');
+    }
+
     const now = new Date().toISOString();
     const { lastInsertRowid } = this.o.db
       .prepare(
-        `INSERT INTO requests (kind, status, book_json, torrent_id, torrent_title, user_id, created_at, updated_at)
-         VALUES (?, 'sending', ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO requests (kind, status, book_json, torrent_id, torrent_title, user_id, size_bytes, freeleech, created_at, updated_at)
+         VALUES (?, 'sending', ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
-      .run(input.kind, JSON.stringify(input.book), input.torrentId, input.torrentTitle, input.userId ?? null, now, now);
+      .run(
+        input.kind,
+        JSON.stringify(input.book),
+        input.torrentId,
+        input.torrentTitle,
+        input.userId ?? null,
+        input.sizeBytes ?? null,
+        input.freeleech ? 1 : 0,
+        now,
+        now,
+      );
     const id = Number(lastInsertRowid);
     void this.send(id);
     return this.get(id)!;

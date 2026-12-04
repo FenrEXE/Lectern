@@ -2,7 +2,7 @@
 import { computed, onMounted, ref, watch } from 'vue';
 import { RouterLink } from 'vue-router';
 import type { AvailabilityResponse, Book, LibraryRequest, MamTorrent, MediaKind, Mousetrap, MousetrapMode } from '@lectern/shared';
-import { api } from '../api';
+import { api, ApiError } from '../api';
 import { duration, joinNames, seriesLabel } from '../format';
 import BookCover from './BookCover.vue';
 
@@ -25,14 +25,19 @@ const canAdd = ref(true);
 const adding = ref<string>();
 const added = ref<LibraryRequest>();
 const addError = ref<string>();
+// The MAM account check said "not now" (unsatisfied limit, buffer): show why,
+// and let the person add anyway if they know better.
+const warning = ref<{ torrent: MamTorrent; message: string }>();
 
-async function add(t: MamTorrent): Promise<void> {
+async function add(t: MamTorrent, force = false): Promise<void> {
   adding.value = t.id;
   addError.value = undefined;
+  warning.value = undefined;
   try {
-    added.value = await api.addToLibrary(props.book, props.kind, t);
+    added.value = await api.addToLibrary(props.book, props.kind, t, force);
   } catch (err) {
-    addError.value = (err as Error).message;
+    if (err instanceof ApiError && err.code === 'account-check') warning.value = { torrent: t, message: err.message };
+    else addError.value = (err as Error).message;
   } finally {
     adding.value = undefined;
   }
@@ -95,6 +100,7 @@ watch(
   () => {
     added.value = undefined;
     addError.value = undefined;
+    warning.value = undefined;
     trap.value = undefined;
     trapError.value = undefined;
     void check();
@@ -183,6 +189,13 @@ function onBackdrop(e: MouseEvent): void {
               Adding isn’t set up yet for {{ kind === 'ebook' ? 'ebooks' : 'audiobooks' }}.
             </p>
             <p v-if="addError" class="notice">{{ addError }}</p>
+            <div v-if="warning" class="warning" role="alert">
+              <p><strong>Check your MAM account first.</strong> {{ warning.message }}</p>
+              <div class="warning__buttons">
+                <button type="button" class="get" @click="warning = undefined">Cancel</button>
+                <button type="button" class="get get--danger" :disabled="!!adding" @click="add(warning.torrent, true)">Add anyway</button>
+              </div>
+            </div>
 
             <ul v-if="availability.matches.length > 1" class="torrents">
               <li v-for="t in availability.matches.slice(1)" :key="t.id" class="torrent torrent--row">
@@ -459,6 +472,18 @@ h3 {
 @media (prefers-color-scheme: dark) {
   .series, .link { color: #8fbf9f; }
 }
+.warning {
+  margin-top: 12px;
+  padding: 12px 14px;
+  background: var(--warn-bg, #fff4e0);
+  border: 1px solid var(--warn-border, #e0b060);
+  border-radius: 10px;
+}
+
+.warning p { margin: 0 0 10px; }
+.warning__buttons { display: flex; gap: 8px; justify-content: flex-end; }
+.get--danger { color: #8a3b3b; border-color: #8a3b3b; }
+
 .trap-buttons {
   display: grid;
   gap: 8px;

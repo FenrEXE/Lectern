@@ -110,6 +110,8 @@ export function parseTorrent(item: unknown): ParsedTorrent | undefined {
     series,
     formats,
     size: formatSize(item.size),
+    // Exact bytes, when MAM sent a plain number (it does today). Used for the buffer check.
+    sizeBytes: /^\d+$/.test(str(item.size) ?? '') ? Number(str(item.size)) : undefined,
     seeders: num(item.seeders),
     leechers: num(item.leechers),
     category: str(item.catname),

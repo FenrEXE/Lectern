@@ -1,5 +1,6 @@
 // GET  /api/requests            your latest "Add to Library" requests (?all=1: everyone's, admins only)
-// POST /api/requests            add a book: { kind, book, torrent: { id, title } }
+// POST /api/requests            add a book: { kind, book, torrent: { id, title, sizeBytes?, freeleech? }, force? }
+//                               409 { code: 'account-check' } when the MAM account check says no; force adds anyway
 // POST /api/requests/:id/retry  try a failed one again
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
@@ -10,7 +11,13 @@ import { RequestError, type RequestService } from '../requests/service.js';
 const series = z.object({ name: z.string().min(1).max(300), number: z.string().max(20).optional() });
 const createBody = z.object({
   kind: z.enum(['audiobook', 'ebook']),
-  torrent: z.object({ id: z.string().regex(/^\d+$/), title: z.string().min(1).max(500) }),
+  torrent: z.object({
+    id: z.string().regex(/^\d+$/),
+    title: z.string().min(1).max(500),
+    sizeBytes: z.number().int().nonnegative().optional(),
+    freeleech: z.boolean().optional(),
+  }),
+  force: z.boolean().optional(),
   book: z.object({
     title: z.string().trim().min(1).max(500),
     subtitle: z.string().max(500).optional(),
@@ -40,11 +47,20 @@ export function requestRoutes(app: FastifyInstance, requests: RequestService): v
   app.post('/api/requests', async (req, reply): Promise<LibraryRequest | void> => {
     const parsed = createBody.safeParse(req.body);
     if (!parsed.success) return reply.code(400).send({ error: parsed.error.issues[0]?.message ?? 'Bad request' });
-    const { kind, book, torrent } = parsed.data;
+    const { kind, book, torrent, force } = parsed.data;
     try {
-      return await requests.create({ kind, book, torrentId: torrent.id, torrentTitle: torrent.title, userId: req.user!.id });
+      return await requests.create({
+        kind,
+        book,
+        torrentId: torrent.id,
+        torrentTitle: torrent.title,
+        sizeBytes: torrent.sizeBytes,
+        freeleech: torrent.freeleech,
+        force,
+        userId: req.user!.id,
+      });
     } catch (err) {
-      if (err instanceof RequestError) return reply.code(err.statusCode).send({ error: err.message });
+      if (err instanceof RequestError) return reply.code(err.statusCode).send({ error: err.message, ...(err.code ? { code: err.code } : {}) });
       throw err;
     }
   });

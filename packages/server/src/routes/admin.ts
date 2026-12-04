@@ -80,7 +80,14 @@ const userChanges = z.object({
 
 const settingsChanges = z.object({
   values: z.record(z.string(), z.string().max(4000).nullable()).optional(),
-  options: z.object({ showProfiles: z.boolean().optional() }).optional(),
+  options: z
+    .object({
+      showProfiles: z.boolean().optional(),
+      trapUnsatReserve: z.number().int().min(0).max(200).optional(),
+      trapDailyAutoAdds: z.number().int().min(0).max(100).optional(),
+      trapMinRatio: z.number().min(0).max(100).optional(),
+    })
+    .optional(),
 });
 
 /** A library folder must exist, be a folder, and be writable by Lectern. */

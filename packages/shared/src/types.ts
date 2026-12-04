@@ -101,6 +101,8 @@ export interface MamTorrent {
   formats: string[];
   /** Ready to show, e.g. "622.9 MiB". */
   size?: string;
+  /** The same size in bytes, when known. */
+  sizeBytes?: number;
   seeders: number;
   leechers: number;
   category?: string;

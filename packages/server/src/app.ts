@@ -85,7 +85,18 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
   const mam = new MamClient({ db: opts.db, config, fetch: fetchFn, log: app.log, ...opts.mam });
   const qb = new QbClient(() => config().qbittorrent, fetchFn);
   const abs = new AbsClient(() => config().audiobookshelf, fetchFn);
-  const requests = new RequestService({ db: opts.db, config, users, fetch: fetchFn, mam, qb, abs, log: app.log });
+  const mamStats = new MamStatsService({ db: opts.db, mam, log: app.log });
+  const requests = new RequestService({
+    db: opts.db,
+    config,
+    users,
+    fetch: fetchFn,
+    mam,
+    qb,
+    abs,
+    stats: () => mamStats.read().stats,
+    log: app.log,
+  });
 
   healthRoutes(app, config, mam, requests, opts.version);
   authRoutes(app, { users, sessions, limiter: new LoginLimiter(), settings, config, setupCode: opts.setupCode });
@@ -101,7 +112,6 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
   const mousetraps = new MousetrapService({ db: opts.db, mam, requests, users, log: app.log, ...opts.mousetraps });
   mousetrapRoutes(app, mousetraps);
   app.decorate('mousetraps', mousetraps);
-  const mamStats = new MamStatsService({ db: opts.db, mam, log: app.log });
   mamStatsRoutes(app, mamStats);
 
   // Background jobs (off in tests): following downloads, and the hourly MAM account check.

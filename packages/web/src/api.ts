@@ -30,6 +30,18 @@ export function whenSignedOut(handler: () => void): void {
   onSignedOut = handler;
 }
 
+/** An error from the server, with its machine-readable code when it sent one. */
+export class ApiError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+    /** e.g. 'account-check': the MAM account check said no, and adding anyway is allowed. */
+    readonly code?: string,
+  ) {
+    super(message);
+  }
+}
+
 async function request<T>(url: string, init?: RequestInit): Promise<T> {
   const res = await fetch(url, {
     ...init,
@@ -38,13 +50,15 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
   if (!res.ok) {
     if (res.status === 401 && !url.startsWith('/api/auth/')) onSignedOut();
     let message = `${url} answered ${res.status}`;
+    let code: string | undefined;
     try {
-      const body = (await res.json()) as { error?: string };
+      const body = (await res.json()) as { error?: string; code?: string };
       if (body.error) message = body.error;
+      code = body.code;
     } catch {
       /* not JSON; keep the generic message */
     }
-    throw new Error(message);
+    throw new ApiError(message, res.status, code);
   }
   return (await res.json()) as T;
 }
@@ -146,10 +160,12 @@ export const api = {
   // ── Add to Library ──
   requests: (everyone = false) => request<LibraryRequest[]>(`/api/requests${everyone ? '?all=1' : ''}`),
 
-  addToLibrary: (book: Book, kind: MediaKind, torrent: MamTorrent) =>
+  /** `force`: add even though the MAM account check warned against it. */
+  addToLibrary: (book: Book, kind: MediaKind, torrent: MamTorrent, force = false) =>
     post<LibraryRequest>('/api/requests', {
       kind,
-      torrent: { id: torrent.id, title: torrent.title },
+      force,
+      torrent: { id: torrent.id, title: torrent.title, sizeBytes: torrent.sizeBytes, freeleech: torrent.freeleech },
       book: {
         title: book.title,
         subtitle: book.subtitle,
