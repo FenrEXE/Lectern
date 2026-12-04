@@ -29,6 +29,8 @@ import { mousetrapRoutes } from './routes/mousetraps.js';
 import { MamStatsService } from './mam/stats.js';
 import { mamStatsRoutes } from './routes/mamStats.js';
 import { Settings } from './settings.js';
+import { OwnedBooks } from './library/owned.js';
+import { libraryRoutes } from './routes/library.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
@@ -105,6 +107,10 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
   browseRoutes(app, { db: opts.db, config, fetch: fetchFn });
   coverRoutes(app, { dataDir: config().dataDir, fetch: fetchFn });
   requestRoutes(app, requests);
+  const owned = new OwnedBooks({ db: opts.db, abs, users });
+  libraryRoutes(app, owned);
+  // A filed book shows up in Audiobookshelf after its scan: re-read that library next time.
+  requests.onDone = (libraryId) => owned.forget(libraryId);
   const tidy = new TidyService({ db: opts.db, abs, fetch: fetchFn, config, log: app.log, ...opts.tidy });
   tidy.markInterrupted();
   tidyRoutes(app, tidy);
@@ -115,6 +121,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
     requests,
     users,
     options: () => settings.options(),
+    inLibrary: (userId, kind, book) => owned.has(userId, kind, book),
     log: app.log,
     ...opts.mousetraps,
   });

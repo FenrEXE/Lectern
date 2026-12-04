@@ -2,7 +2,7 @@
 import { computed, onMounted, ref, watch } from 'vue';
 import { RouterLink } from 'vue-router';
 import type { AvailabilityResponse, Book, LibraryRequest, MamTorrent, MediaKind, Mousetrap, MousetrapMode } from '@lectern/shared';
-import { api, ApiError } from '../api';
+import { api, ApiError, type Owned } from '../api';
 import { duration, joinNames, seriesLabel } from '../format';
 import BookCover from './BookCover.vue';
 
@@ -40,6 +40,17 @@ async function add(t: MamTorrent, force = false): Promise<void> {
     else addError.value = (err as Error).message;
   } finally {
     adding.value = undefined;
+  }
+}
+
+// Already yours? (Audiobookshelf, or added with Lectern.) Asked once per book; never MAM.
+const owned = ref<Owned>();
+async function checkOwned(): Promise<void> {
+  owned.value = undefined;
+  try {
+    owned.value = (await api.libraryHas(props.kind, [props.book])).owned[props.book.id];
+  } catch {
+    /* only a hint */
   }
 }
 
@@ -90,6 +101,7 @@ function badges(t: MamTorrent): string[] {
 onMounted(() => {
   dialog.value?.showModal();
   void check();
+  void checkOwned();
   api.status().then(
     (s) => (canAdd.value = s.canAdd[props.kind]),
     () => undefined,
@@ -104,6 +116,7 @@ watch(
     trap.value = undefined;
     trapError.value = undefined;
     void check();
+    void checkOwned();
   },
 );
 
@@ -156,6 +169,11 @@ function onBackdrop(e: MouseEvent): void {
         </div>
       </header>
 
+      <p v-if="owned" class="owned" role="status">
+        {{ owned === 'library' ? 'This book is already in your library.' : 'You’ve added this book; it’s on its way.' }}
+        <RouterLink v-if="owned === 'requested'" to="/downloads" @click="dialog?.close()">See Downloads</RouterLink>
+      </p>
+
       <section class="availability" aria-live="polite">
         <h3>On MAM</h3>
 
@@ -183,7 +201,7 @@ function onBackdrop(e: MouseEvent): void {
               :disabled="!canAdd || !!adding"
               @click="add(best)"
             >
-              {{ adding === best.id ? 'Adding…' : 'Add to Library' }}
+              {{ adding === best.id ? 'Adding…' : owned === 'library' ? 'Add again' : 'Add to Library' }}
             </button>
             <p v-if="!canAdd && !added" class="muted small center">
               Adding isn’t set up yet for {{ kind === 'ebook' ? 'ebooks' : 'audiobooks' }}.
@@ -472,6 +490,22 @@ h3 {
 @media (prefers-color-scheme: dark) {
   .series, .link { color: #8fbf9f; }
 }
+.owned {
+  margin: 16px 0 0;
+  padding: 10px 14px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--green-500);
+  background: var(--green-50, #e6efe9);
+  border-radius: 10px;
+}
+
+.owned a { margin-left: 4px; color: inherit; }
+
+@media (prefers-color-scheme: dark) {
+  .owned { color: #8fbf9f; background: rgb(143 191 159 / 0.12); }
+}
+
 .warning {
   margin-top: 12px;
   padding: 12px 14px;

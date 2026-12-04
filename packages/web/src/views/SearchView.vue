@@ -2,7 +2,7 @@
 import { computed, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import type { BookDetails, FoundBook, MediaKind, SearchResponse } from '@lectern/shared';
-import { api } from '../api';
+import { api, type Owned } from '../api';
 import BookRow from '../components/BookRow.vue';
 import BookSheet from '../components/BookSheet.vue';
 import { askToSearch, takeSearchAsk } from '../searchIntent';
@@ -30,6 +30,8 @@ const loading = ref(false);
 const error = ref<string>();
 const open = ref<FoundBook>();
 const showOthers = ref(false);
+// Books you already have, by id: marked so nobody downloads twice by accident.
+const owned = ref<Record<string, Owned>>({});
 
 let inFlight: AbortController | undefined;
 
@@ -60,6 +62,19 @@ async function loadDetails(list: FoundBook[]): Promise<void> {
   } catch {
     // Covers are a nice-to-have; the list works without them.
   }
+  // Details can add an ASIN, which recognises more of your books.
+  void checkOwned(list.map(withDetails));
+}
+
+async function checkOwned(list: FoundBook[]): Promise<void> {
+  const unknown = list.filter((b) => !owned.value[b.id]);
+  if (!unknown.length) return;
+  try {
+    const answer = await api.libraryHas(kind.value, unknown);
+    owned.value = { ...owned.value, ...answer.owned };
+  } catch {
+    // Only a hint; searching works without it.
+  }
 }
 
 // A search contacts MAM only when Search was pressed (or a "Did you mean"
@@ -71,11 +86,13 @@ async function load(): Promise<void> {
   result.value = undefined;
   error.value = undefined;
   showOthers.value = false;
+  owned.value = {};
   if (q.value.trim().length < 2) return;
   const controller = (inFlight = new AbortController());
   loading.value = true;
   try {
     result.value = await api.search(q.value, kind.value, controller.signal, cachedOnly);
+    void checkOwned([...result.value.books, ...result.value.others]);
     void loadDetails(result.value.books);
   } catch (err) {
     if (!controller.signal.aborted) error.value = (err as Error).message;
@@ -173,6 +190,7 @@ function tryInstead(text: string): void {
             :torrent="book.torrents[0]"
             :versions="book.torrents.length"
             :pack="book.pack"
+            :owned="owned[book.id]"
             @open="open = book"
           />
         </li>
@@ -195,6 +213,7 @@ function tryInstead(text: string): void {
               :torrent="book.torrents[0]"
               :versions="book.torrents.length"
               :pack="book.pack"
+              :owned="owned[book.id]"
               @open="open = book"
             />
           </li>

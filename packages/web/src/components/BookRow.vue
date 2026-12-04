@@ -13,6 +13,8 @@ const props = defineProps<{
   pack?: boolean;
   /** After "Check MAM" on a series page: MAM doesn't seem to have it (dimmed). */
   missing?: boolean;
+  /** Already yours: in your library, or added and on its way. */
+  owned?: 'library' | 'requested';
 }>();
 
 function mamLine(): string {
@@ -40,6 +42,7 @@ defineEmits<{ open: [] }>();
     />
     <span class="row__text">
       <span class="row__title">{{ book.title }}</span>
+      <span v-if="owned" class="row__owned">{{ owned === 'library' ? 'In your library' : 'Added, on its way' }}</span>
       <span v-if="seriesLabel(book.series)" class="row__series">{{ seriesLabel(book.series) }}</span>
       <span class="row__meta">{{ joinNames(book.authors) }}</span>
       <span v-if="kind === 'audiobook' && book.narrators?.length" class="row__meta">
@@ -129,4 +132,18 @@ defineEmits<{ open: [] }>();
   border: 1px solid var(--border);
 }
 .row--missing { opacity: 0.55; }
+
+.row__owned {
+  align-self: flex-start;
+  padding: 1px 8px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--green-500);
+  background: var(--green-50, #e6efe9);
+  border-radius: 999px;
+}
+
+@media (prefers-color-scheme: dark) {
+  .row__owned { color: #8fbf9f; background: rgb(143 191 159 / 0.12); }
+}
 </style>

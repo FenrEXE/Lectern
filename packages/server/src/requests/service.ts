@@ -98,6 +98,8 @@ export function qbTags(kind: MediaKind, torrentId: string): string[] {
 export class RequestService {
   private timer?: NodeJS.Timeout;
   private watching = false;
+  /** Called after a book is filed, with its Audiobookshelf library (if any). */
+  onDone?: (absLibraryId: string | undefined) => void;
   private readonly sleep: (ms: number) => Promise<void>;
 
   constructor(private readonly o: RequestServiceOptions) {
@@ -351,6 +353,7 @@ export class RequestService {
       }
 
       this.update(id, { status: 'done', library_path: result.folder, message });
+      this.onDone?.(libraryId);
       this.o.log?.info({ id, folder: result.folder, linked: result.linked, copied: result.copied }, 'Imported');
     } catch (err) {
       this.fail(id, err);

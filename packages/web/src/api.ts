@@ -121,6 +121,9 @@ export interface ProfileInput {
   libraries?: Partial<Record<MediaKind, ProfileLibrary>>;
 }
 
+/** 'library': it's in your library. 'requested': you've added it and it's on its way. */
+export type Owned = 'library' | 'requested';
+
 export const api = {
   // ── Signing in ──
   me: () => request<MeResponse>('/api/auth/me'),
@@ -163,6 +166,13 @@ export const api = {
     post<AvailabilityResponse>('/api/availability', {
       kind,
       book: { title: book.title, subtitle: book.subtitle, authors: book.authors, series: book.series, isbn: book.isbn },
+    }),
+
+  /** Which of these books this profile already has (Audiobookshelf, or added with Lectern). Never MAM. */
+  libraryHas: (kind: MediaKind, books: Array<Pick<Book, 'title' | 'authors' | 'asin' | 'isbn'> & { id: string }>) =>
+    post<{ owned: Record<string, Owned>; checked: boolean }>('/api/library/has', {
+      kind,
+      books: books.slice(0, 100).map((b) => ({ id: b.id, title: b.title, authors: b.authors.slice(0, 10), asin: b.asin, isbn: b.isbn })),
     }),
 
   // ── Add to Library ──
