@@ -78,9 +78,17 @@ export interface SettingView {
   source: 'saved' | 'environment' | 'default';
 }
 
+/** Lectern-only options (no environment variable), set by an admin. */
+export interface AppOptions {
+  showProfiles: boolean;
+  trapUnsatReserve: number;
+  trapDailyAutoAdds: number;
+  trapMinRatio: number;
+}
+
 export interface AdminSettings {
   settings: SettingView[];
-  options: { showProfiles: boolean };
+  options: AppOptions;
   /** The VPN interface MAM traffic must use; only set in the environment. */
   mamInterface: string | null;
 }
@@ -208,12 +216,13 @@ export const api = {
     request<Mousetrap>(`/api/mousetraps/${id}`, { method: 'PATCH', body: JSON.stringify(changes) }),
   removeMousetrap: (id: number) => request<{ ok: true }>(`/api/mousetraps/${id}`, { method: 'DELETE' }),
   checkMousetrap: (id: number) => post<Mousetrap>(`/api/mousetraps/${id}/check`),
-  addFromMousetrap: (id: number) => post<Mousetrap>(`/api/mousetraps/${id}/add`),
+  /** `force`: add even though the MAM account check warned against it. */
+  addFromMousetrap: (id: number, force = false) => post<Mousetrap>(`/api/mousetraps/${id}/add`, { force }),
 
   // ── Admin ──
   admin: {
     settings: () => request<AdminSettings>('/api/admin/settings'),
-    saveSettings: (changes: { values?: Record<string, string | null>; options?: { showProfiles?: boolean } }) =>
+    saveSettings: (changes: { values?: Record<string, string | null>; options?: Partial<AppOptions> }) =>
       put<AdminSettings>('/api/admin/settings', changes),
     test: (service: 'mam' | 'qbittorrent' | 'audiobookshelf' | 'google') => post<TestResult>(`/api/admin/test/${service}`),
     absLibraries: () => request<AbsLibrary[]>('/api/admin/abs/libraries'),

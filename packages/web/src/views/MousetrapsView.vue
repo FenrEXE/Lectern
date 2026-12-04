@@ -2,7 +2,7 @@
 import { computed, onMounted, ref } from 'vue';
 import { RouterLink } from 'vue-router';
 import type { Mousetrap, MousetrapMode, MousetrapsResponse } from '@lectern/shared';
-import { api } from '../api';
+import { api, ApiError } from '../api';
 import BookCover from '../components/BookCover.vue';
 import { ago, joinNames, seriesLabel } from '../format';
 import { isAdmin } from '../session';
@@ -15,6 +15,8 @@ const error = ref<string>();
 const busy = ref<number>();
 const everyone = ref(false);
 const notes = ref<Record<number, string>>({});
+// Traps where the MAM account check said "not now": the person may add anyway.
+const warned = ref<Record<number, boolean>>({});
 
 const groups = computed(() => {
   const traps = data.value?.traps ?? [];
@@ -38,11 +40,13 @@ async function load(): Promise<void> {
 async function act(trap: Mousetrap, action: () => Promise<unknown>): Promise<void> {
   busy.value = trap.id;
   delete notes.value[trap.id];
+  delete warned.value[trap.id];
   try {
     await action();
     await load();
   } catch (err) {
     notes.value[trap.id] = (err as Error).message;
+    if (err instanceof ApiError && err.code === 'account-check') warned.value[trap.id] = true;
   } finally {
     busy.value = undefined;
   }
@@ -52,7 +56,7 @@ const setMode = (t: Mousetrap, mode: MousetrapMode) => act(t, () => api.changeMo
 const setPaused = (t: Mousetrap, paused: boolean) => act(t, () => api.changeMousetrap(t.id, { paused }));
 const remove = (t: Mousetrap) => act(t, () => api.removeMousetrap(t.id));
 const check = (t: Mousetrap) => act(t, () => api.checkMousetrap(t.id));
-const add = (t: Mousetrap) => act(t, () => api.addFromMousetrap(t.id));
+const add = (t: Mousetrap, force = false) => act(t, () => api.addFromMousetrap(t.id, force));
 
 function nextCheckText(t: Mousetrap): string {
   if (t.status === 'paused') return 'Paused';
@@ -128,6 +132,9 @@ onMounted(load);
             </template>
 
             <p v-if="notes[t.id] || t.message" class="msg-error small">{{ notes[t.id] || t.message }}</p>
+            <button v-if="warned[t.id]" type="button" class="link link--danger" :disabled="busy === t.id" @click="add(t, true)">
+              Add anyway
+            </button>
 
             <div class="actions">
               <button v-if="t.status === 'watching'" type="button" class="link" :disabled="busy === t.id" @click="check(t)">Check now</button>

@@ -109,7 +109,15 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
   tidy.markInterrupted();
   tidyRoutes(app, tidy);
   app.decorate('tidy', tidy);
-  const mousetraps = new MousetrapService({ db: opts.db, mam, requests, users, log: app.log, ...opts.mousetraps });
+  const mousetraps = new MousetrapService({
+    db: opts.db,
+    mam,
+    requests,
+    users,
+    options: () => settings.options(),
+    log: app.log,
+    ...opts.mousetraps,
+  });
   mousetrapRoutes(app, mousetraps);
   app.decorate('mousetraps', mousetraps);
   mamStatsRoutes(app, mamStats);
