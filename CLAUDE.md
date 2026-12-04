@@ -6,7 +6,8 @@ books into Audiobookshelf with the right title, series and book number. The
 goal: **search on your phone, tap once, and the book shows up correctly in
 your library.**
 
-Read `docs/DESIGN.md` for the full product design. This file is the short
+Read `docs/HANDOFF.md` first in a new session (current state, open work, the owner's
+decisions), then `docs/DESIGN.md` for the full product design. This file is the short
 version plus the rules for working in this repo.
 
 ## Ground rules
