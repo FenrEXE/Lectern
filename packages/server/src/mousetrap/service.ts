@@ -33,6 +33,7 @@ import {
 } from '@lectern/shared';
 import { getSetting, setSetting, type Db } from '../db.js';
 import type { AppOptions } from '../settings.js';
+import type { Note } from '../notify/notifier.js';
 import type { UserStore } from '../auth/users.js';
 import type { MamClient } from '../mam/client.js';
 import { MamError } from '../mam/parse.js';
@@ -115,6 +116,8 @@ export interface MousetrapDeps {
    * Audiobookshelf. An automatic add skips books that are.
    */
   inLibrary?: (userId: number, kind: MediaKind, book: Book) => Promise<boolean>;
+  /** Push a notification to a trap's owner. */
+  notify?: (userId: number, note: Note) => void;
   now?: () => number;
   random?: () => number;
   log?: { info: (obj: object, msg: string) => void; warn: (obj: object, msg: string) => void };
@@ -261,7 +264,9 @@ export class MousetrapService {
       const waiting = this.o.db
         .prepare("SELECT * FROM mousetraps WHERE status = 'found' AND mode = 'auto' AND auto_retry_at <= ? ORDER BY auto_retry_at LIMIT ?")
         .all(this.now(), AUTO_RETRIES_PER_TICK) as Row[];
-      for (const row of waiting) await this.autoAdd(row);
+      for (const row of waiting) {
+        if (await this.autoAdd(row)) this.tellAdded(row);
+      }
     } finally {
       this.ticking = false;
     }
@@ -307,7 +312,24 @@ export class MousetrapService {
       .prepare("UPDATE mousetraps SET status = 'found', torrent = ?, found_at = ?, checks = ?, last_checked = ?, message = NULL WHERE id = ?")
       .run(JSON.stringify(best), this.now(), checks, this.now(), row.id);
     this.o.log?.info({ trap: row.id, torrent: best.id }, 'Mousetrap found a book');
-    if (row.mode === 'auto') await this.autoAdd(this.o.db.prepare('SELECT * FROM mousetraps WHERE id = ?').get(row.id) as Row);
+    const title = (JSON.parse(row.book) as Book).title;
+    if (row.mode === 'auto') {
+      const fresh = this.o.db.prepare('SELECT * FROM mousetraps WHERE id = ?').get(row.id) as Row;
+      if (await this.autoAdd(fresh)) {
+        this.tellAdded(row);
+        return;
+      }
+      // Found, but waiting (a limit, or it needs its owner): say so.
+      const { message } = this.o.db.prepare('SELECT message FROM mousetraps WHERE id = ?').get(row.id) as { message: string | null };
+      this.o.notify?.(row.user_id, { event: 'trap-found', title: `${title} is on MAM`, message: message ?? 'Open Traps in Lectern.' });
+      return;
+    }
+    this.o.notify?.(row.user_id, { event: 'trap-found', title: `${title} is on MAM`, message: 'Your mousetrap found it. Open Traps in Lectern to add it.' });
+  }
+
+  private tellAdded(row: Row): void {
+    const title = (JSON.parse(row.book) as Book).title;
+    this.o.notify?.(row.user_id, { event: 'trap-added', title: `${title} is on its way`, message: 'Your mousetrap found it on MAM and added it to your library.' });
   }
 
   /**
@@ -316,7 +338,7 @@ export class MousetrapService {
    * again in an hour. When the answer will never change (downloaded before,
    * already in the library) it waits for its owner instead.
    */
-  private async autoAdd(row: Row): Promise<void> {
+  private async autoAdd(row: Row): Promise<boolean> {
     const torrent = JSON.parse(row.torrent!) as MamTorrent;
     const book = JSON.parse(row.book) as Book;
     const waitForOwner = (message: string) =>
@@ -326,7 +348,7 @@ export class MousetrapService {
 
     if (torrent.snatched) {
       waitForOwner('Found, but you’ve downloaded this torrent before, so it wasn’t added automatically. Tap Add if you want it again.');
-      return;
+      return false;
     }
     if (this.o.inLibrary) {
       let have = false;
@@ -335,17 +357,17 @@ export class MousetrapService {
       } catch {
         // Audiobookshelf didn't answer: don't guess, try again later.
         tryLater('Found. Waiting to add it: Lectern couldn’t check your library just now.');
-        return;
+        return false;
       }
       if (have) {
         waitForOwner('Found, but it looks like it’s already in your library, so it wasn’t added automatically.');
-        return;
+        return false;
       }
     }
     const limits = this.limits;
     if (this.autoAddsToday() >= limits.trapDailyAutoAdds) {
       tryLater(`Found. Waiting to add it: today’s ${limits.trapDailyAutoAdds} automatic adds are used up.`);
-      return;
+      return false;
     }
     const problems = this.o.requests.accountProblems(torrent, {
       unsatReserve: limits.trapUnsatReserve,
@@ -354,7 +376,7 @@ export class MousetrapService {
     });
     if (problems.length) {
       tryLater(`Found. Waiting to add it: ${problems.map((p) => p.message).join(' ')}`);
-      return;
+      return false;
     }
 
     try {
@@ -374,8 +396,10 @@ export class MousetrapService {
         .prepare("UPDATE mousetraps SET status = 'added', request_id = ?, message = NULL, auto_retry_at = NULL WHERE id = ?")
         .run(request.id, row.id);
       this.o.log?.info({ trap: row.id, request: request.id }, 'Mousetrap added a book');
+      return true;
     } catch (err) {
       waitForOwner(`Found, but couldn’t add it: ${(err as Error).message}`);
+      return false;
     }
   }
 

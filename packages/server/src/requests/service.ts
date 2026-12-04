@@ -18,6 +18,7 @@ import { chooseFiles, importBook } from '../library/importer.js';
 import type { MamClient } from '../mam/client.js';
 import { MamError } from '../mam/parse.js';
 import { hasError, isFinished, QbError, type QbClient } from '../qbittorrent/client.js';
+import type { Note } from '../notify/notifier.js';
 import { checkAccount, pendingSince, type AccountCheckInput, type AccountProblem } from './accountCheck.js';
 import { torrentInfoHash, TorrentFileError } from '../torrent/torrentFile.js';
 
@@ -81,6 +82,8 @@ export interface RequestServiceOptions {
   abs: AbsClient;
   /** The MAM account's last saved numbers (never asks MAM). */
   stats?: () => MamStats | null;
+  /** Push a notification to a profile (done or failed). */
+  notify?: (userId: number | null, note: Note) => void;
   log?: { info: (obj: object, msg: string) => void; warn: (obj: object, msg: string) => void };
   /** For tests: replaceable sleep. */
   sleep?: (ms: number) => Promise<void>;
@@ -399,5 +402,20 @@ export class RequestService {
     this.o.db
       .prepare(`UPDATE requests SET ${sets} WHERE id = @id`)
       .run({ ...changes, id, updated_at: new Date().toISOString() });
+    if (changes.status === 'done' || changes.status === 'failed') this.tellOwner(id);
+  }
+
+  /** A request finished (or failed): tell the person who asked, if they want notifications. */
+  private tellOwner(id: number): void {
+    if (!this.o.notify) return;
+    const req = this.get(id);
+    if (!req) return;
+    const what = req.kind === 'ebook' ? 'Ebook' : 'Audiobook';
+    this.o.notify(
+      req.userId ?? null,
+      req.status === 'done'
+        ? { event: 'download-done', title: `${req.book.title} is ready`, message: req.message ?? `${what} filed in your library.` }
+        : { event: 'download-failed', title: `${req.book.title} didn’t finish`, message: req.message ?? 'Something went wrong. Open Downloads to retry.' },
+    );
   }
 }

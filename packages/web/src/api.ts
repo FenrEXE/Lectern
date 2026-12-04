@@ -121,6 +121,14 @@ export interface ProfileInput {
   libraries?: Partial<Record<MediaKind, ProfileLibrary>>;
 }
 
+export type NotifyFormat = 'ntfy' | 'discord' | 'json';
+
+/** Your own delivery settings (GET /api/me/delivery). */
+export interface Delivery {
+  notifyUrl: string | null;
+  notifyFormat: NotifyFormat;
+}
+
 /** 'library': it's in your library. 'requested': you've added it and it's on its way. */
 export type Owned = 'library' | 'requested';
 
@@ -134,6 +142,10 @@ export const api = {
   logout: () => post<{ ok: true }>('/api/auth/logout'),
   updateMe: (changes: { defaultKind?: MediaKind; language?: string; currentPassword?: string; newPassword?: string }) =>
     put<Profile>('/api/me', changes),
+
+  delivery: () => request<Delivery>('/api/me/delivery'),
+  saveDelivery: (changes: Partial<Delivery>) => put<Delivery>('/api/me/delivery', changes),
+  testNotify: () => post<{ ok: true; message: string }>('/api/me/delivery/test-notify'),
 
   status: () => request<StatusResponse>('/api/status'),
   mamStats: () => request<MamStatsResponse>('/api/mam/stats'),

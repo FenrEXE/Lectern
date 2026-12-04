@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ref } from 'vue';
 import ConnectionsPanel from '../components/settings/ConnectionsPanel.vue';
+import DeliveryPanel from '../components/settings/DeliveryPanel.vue';
 import MyProfile from '../components/settings/MyProfile.vue';
 import ProfilesPanel from '../components/settings/ProfilesPanel.vue';
 import SafetyPanel from '../components/settings/SafetyPanel.vue';
@@ -22,7 +23,10 @@ const tab = ref<'me' | 'connections' | 'profiles' | 'safety' | 'tidy'>('me');
     <button type="button" :aria-pressed="tab === 'tidy'" @click="tab = 'tidy'">Tidy up</button>
   </div>
 
-  <MyProfile v-if="tab === 'me'" />
+  <template v-if="tab === 'me'">
+    <MyProfile />
+    <DeliveryPanel />
+  </template>
   <ConnectionsPanel v-else-if="tab === 'connections'" />
   <ProfilesPanel v-else-if="tab === 'profiles'" />
   <SafetyPanel v-else-if="tab === 'safety'" />

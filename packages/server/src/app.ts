@@ -31,6 +31,8 @@ import { mamStatsRoutes } from './routes/mamStats.js';
 import { Settings } from './settings.js';
 import { OwnedBooks } from './library/owned.js';
 import { libraryRoutes } from './routes/library.js';
+import { Notifier } from './notify/notifier.js';
+import { deliveryRoutes } from './routes/delivery.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
@@ -88,6 +90,9 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
   const qb = new QbClient(() => config().qbittorrent, fetchFn);
   const abs = new AbsClient(() => config().audiobookshelf, fetchFn);
   const mamStats = new MamStatsService({ db: opts.db, mam, log: app.log });
+  const notifier = new Notifier({ db: opts.db, fetch: fetchFn, log: app.log });
+  const notify = (userId: number | null, note: Parameters<Notifier['send']>[1]) => void notifier.send(userId, note);
+  deliveryRoutes(app, { db: opts.db, notifier });
   const requests = new RequestService({
     db: opts.db,
     config,
@@ -97,6 +102,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
     qb,
     abs,
     stats: () => mamStats.read().stats,
+    notify,
     log: app.log,
   });
 
@@ -122,6 +128,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
     users,
     options: () => settings.options(),
     inLibrary: (userId, kind, book) => owned.has(userId, kind, book),
+    notify,
     log: app.log,
     ...opts.mousetraps,
   });
