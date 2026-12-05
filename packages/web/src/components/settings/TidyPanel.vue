@@ -322,7 +322,7 @@ progress {
 .from { color: var(--text-muted); text-decoration: line-through; }
 .to { font-weight: 600; }
 
-.tag--bad { color: #b3412f; border-color: #b3412f; }
+.tag--bad { color: var(--danger); border-color: var(--danger); }
 
 .plain {
   margin: 10px 0 0;

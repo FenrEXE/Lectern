@@ -356,6 +356,6 @@ function sourceLabel(v?: SettingView): string | undefined {
 }
 
 @media (prefers-color-scheme: dark) {
-  .reset { color: #8fbf9f; }
+  .reset { color: var(--series); }
 }
 </style>

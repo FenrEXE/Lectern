@@ -13,13 +13,13 @@ const tab = ref<'me' | 'connections' | 'profiles' | 'safety' | 'tidy'>('me');
 </script>
 
 <template>
-  <h1>Settings</h1>
+  <h1 class="page-title">Settings</h1>
 
-  <div v-if="isAdmin" class="segmented tabs" role="group" aria-label="Settings sections">
+  <div v-if="isAdmin" class="chips tabs" role="group" aria-label="Settings sections">
     <button type="button" :aria-pressed="tab === 'me'" @click="tab = 'me'">You</button>
     <button type="button" :aria-pressed="tab === 'connections'" @click="tab = 'connections'">Connections</button>
     <button type="button" :aria-pressed="tab === 'profiles'" @click="tab = 'profiles'">Profiles</button>
-    <button type="button" :aria-pressed="tab === 'safety'" @click="tab = 'safety'">Account safety</button>
+    <button type="button" :aria-pressed="tab === 'safety'" @click="tab = 'safety'">Safety</button>
     <button type="button" :aria-pressed="tab === 'tidy'" @click="tab = 'tidy'">Tidy up</button>
   </div>
 
@@ -34,16 +34,5 @@ const tab = ref<'me' | 'connections' | 'profiles' | 'safety' | 'tidy'>('me');
 </template>
 
 <style scoped>
-h1 {
-  margin: 8px 0 14px;
-  font-size: 30px;
-}
-
-.tabs {
-  max-width: 100%;
-  margin-bottom: 16px;
-  overflow-x: auto;
-}
-
-.tabs button { white-space: nowrap; }
+.tabs { margin: 6px 0 16px; }
 </style>

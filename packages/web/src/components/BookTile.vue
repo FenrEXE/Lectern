@@ -53,7 +53,7 @@ defineEmits<{ open: [] }>();
 }
 
 @media (prefers-color-scheme: dark) {
-  .tile__label { color: #8fbf9f; }
+  .tile__label { color: var(--series); }
 }
 .tile--missing { opacity: 0.5; }
 

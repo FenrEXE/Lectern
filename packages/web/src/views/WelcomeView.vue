@@ -230,7 +230,7 @@ input {
 
 .error {
   margin: 4px 0 0;
-  color: #b3412f;
+  color: var(--danger);
 }
 
 .primary {
@@ -261,7 +261,7 @@ input {
 }
 
 @media (prefers-color-scheme: dark) {
-  .error { color: #e08a7a; }
-  .link { color: #8fbf9f; }
+  .error { color: var(--danger); }
+  .link { color: var(--series); }
 }
 </style>

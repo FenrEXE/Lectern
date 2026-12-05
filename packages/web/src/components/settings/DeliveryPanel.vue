@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { onMounted, reactive, ref } from 'vue';
 import { api, type Delivery, type NotifyFormat } from '../../api';
+import { isAdmin } from '../../session';
 
 // Your own delivery settings: where Lectern sends your notifications. Only
 // you see these; each profile has its own.
@@ -136,10 +137,12 @@ const test = () =>
   <section class="panel">
     <h3>Send to Kindle</h3>
     <p class="panel-lead">
-      Ebooks can be emailed straight to your Kindle. Find your Kindle’s address on Amazon under Manage Your Content and Devices →
-      Preferences → Personal Document Settings, and add Lectern’s sending address to the approved list there.
+      Email ebooks straight to your Kindle. Your Kindle’s address is on Amazon under Manage Your Content and Devices → Preferences →
+      Personal Document Settings. Add Lectern’s sending address to the approved list on the same page.
     </p>
-    <p v-if="loaded && !loaded.kindleReady" class="msg-error">An admin needs to set up email first (Settings → Connections → Email).</p>
+    <p v-if="loaded && !loaded.kindleReady" class="notice notice--warn">
+      {{ isAdmin ? 'Set up an email account to send from first: Connections → Email (Send to Kindle).' : 'An admin needs to set up email first.' }}
+    </p>
     <form @submit.prevent="saveKindle">
       <div class="field">
         <label for="kindle-email">Your Kindle’s email address</label>

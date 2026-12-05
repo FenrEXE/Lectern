@@ -96,7 +96,7 @@ onMounted(async () => {
 }
 
 .stat--warn { --level: #b9832b; }
-.stat--bad { --level: #b3412f; }
+.stat--bad { --level: var(--danger); }
 
 .label {
   font-size: 12px;
@@ -175,6 +175,6 @@ onMounted(async () => {
 @media (prefers-color-scheme: dark) {
   .stat { --level: #6fbf8c; }
   .stat--warn { --level: #e0b25a; }
-  .stat--bad { --level: #e08a7a; }
+  .stat--bad { --level: var(--danger); }
 }
 </style>

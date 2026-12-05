@@ -153,7 +153,7 @@ input {
 
 .error {
   margin: 4px 0 0;
-  color: #b3412f;
+  color: var(--danger);
 }
 
 .primary {
@@ -172,6 +172,6 @@ input {
 .primary:disabled { opacity: 0.6; }
 
 @media (prefers-color-scheme: dark) {
-  .error { color: #e08a7a; }
+  .error { color: var(--danger); }
 }
 </style>

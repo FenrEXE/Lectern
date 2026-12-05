@@ -93,6 +93,6 @@ h1 {
 }
 
 @media (prefers-color-scheme: dark) {
-  .series { color: #8fbf9f; }
+  .series { color: var(--series); }
 }
 </style>
