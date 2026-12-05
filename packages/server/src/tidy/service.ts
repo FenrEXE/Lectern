@@ -1,5 +1,6 @@
 // Tidy up (admin only): check every book in an Audiobookshelf library against
-// Audible, show what would change, and apply only what the admin picks.
+// Audible, Google Books and Open Library, show what would change, and apply
+// only what the admin picks.
 //
 // A run has three steps, each started by the admin:
 //   1. scan  — reads the library and looks each book up on Audible. Changes nothing.
@@ -8,16 +9,38 @@
 //              before is saved first.
 //   3. undo  — puts every fixed book in the run back as it was.
 //
-// Audible is asked one book at a time with a short pause, and answers are kept
-// for 30 days, so a second scan is quick. MAM is never involved.
-import { languageMatches, type TidyBook, type TidyChange, type TidyItem, type TidyRun, type TidyRunResponse, type TidyStatus } from '@lectern/shared';
+// Audible is asked first, one book at a time with a short pause. Google Books
+// and Open Library are asked too whenever they can change the answer: always
+// for ebooks, and for audiobooks when Audible isn't sure, finds nothing, or
+// would change the title or series. Their answers are weighed together
+// (weigh.ts). Answers are kept for 30 days, so a second scan is quick, and a
+// source that hits its daily limit rests for an hour. MAM is never involved.
+import { languageMatches, type Book, type MediaKind, type MetadataSource, type TidyBook, type TidyChange, type TidyItem, type TidyRun, type TidyRunResponse, type TidyStatus } from '@lectern/shared';
 import type { AbsClient, AbsMetadataUpdate } from '../audiobookshelf/client.js';
 import { cached, HOUR } from '../cache.js';
 import { readConfig, type ConfigSource } from '../config.js';
 import type { Db } from '../db.js';
 import type { FetchFn } from '../http.js';
 import { audibleByAsin, searchAudibleBy, type AudibleBook } from '../metadata/audible.js';
-import { checkAsinMatch, chooseBySeries, chooseMatch, type MatchResult, diff, finalProposal, numberFromPath, seriesFromTitle, seriesHint, titleVariants, toTidyBook } from './propose.js';
+import { searchGoogleBooks } from '../metadata/googleBooks.js';
+import { searchOpenLibrary } from '../metadata/openLibrary.js';
+import { askSources } from '../search/suggest.js';
+import { weigh, type SourceMatch } from './weigh.js';
+import {
+  asinIsAnotherBook,
+  bookPosition,
+  checkAsinMatch,
+  chooseBySeries,
+  chooseMatch,
+  type MatchResult,
+  diff,
+  finalProposal,
+  numberFromPath,
+  realSeries,
+  seriesHint,
+  titleVariants,
+  toTidyBook,
+} from './propose.js';
 
 const KEEP_LOOKUPS = 30 * 24 * HOUR;
 const PAUSE_MS = 250;
@@ -25,7 +48,7 @@ const PAGE_SIZE = 100;
 
 export class TidyError extends Error {}
 
-type LookUp = MatchResult & { book?: AudibleBook };
+type LookUp = MatchResult & { book?: Book; sources?: MetadataSource[] };
 
 interface RunRow {
   id: number;
@@ -182,11 +205,11 @@ export class TidyService {
           reason = 'Audiobookshelf says this book’s files are missing.';
         } else {
           try {
-            const found = await this.lookUp(item.book, language, numberFromPath(item.relPath));
+            const found = await this.lookUp(item.book, language, numberFromPath(item.relPath), item.kind);
             status = found.status;
             reason = found.reason;
             if (found.book) {
-              proposed = finalProposal(item.book, toTidyBook(found.book), found.seriesDiffers);
+              proposed = { ...finalProposal(item.book, toTidyBook(found.book, item.book), found.seriesDiffers), sources: found.sources };
               changes = diff(item.book, proposed);
               if (changes.length === 0) status = 'ok';
             }
@@ -203,19 +226,78 @@ export class TidyService {
     this.setRun(runId, { status: 'ready', message: null });
   }
 
+  /**
+   * Find the book: Audible first, then Google Books and Open Library when they
+   * can change the answer, all weighed together.
+   */
+  private async lookUp(book: TidyBook, language: string, numberInFolder: string | undefined, kind: MediaKind): Promise<LookUp> {
+    const audible = await this.lookUpAudible(book, language, numberInFolder);
+    if (kind === 'audiobook' && !this.worthAskingOthers(book, audible)) return { ...audible, sources: audible.book ? ['audible'] : [] };
+    const position = bookPosition(book) ?? (numberInFolder ? { number: numberInFolder } : undefined);
+    const others = await this.lookUpOthers(book, language, position);
+    return weigh(book, [{ source: 'audible', result: audible }, ...others], kind);
+  }
+
+  /**
+   * A clear Audible match that only fills gaps (an ASIN, narrators, a year) is
+   * left as it is. Anything else gets a second and third opinion.
+   */
+  private worthAskingOthers(book: TidyBook, audible: LookUp): boolean {
+    if (audible.status !== 'fix' || !audible.book) return true;
+    const changes = diff(book, finalProposal(book, toTidyBook(audible.book, book), audible.seriesDiffers));
+    return changes.some((c) => c.field === 'title' || c.field === 'series' || c.field === 'authors');
+  }
+
+  /** Google Books' and Open Library's best match, each judged by the same rules as Audible's. */
+  private async lookUpOthers(book: TidyBook, language: string, position?: Parameters<typeof chooseMatch>[2]): Promise<SourceMatch[]> {
+    if (!book.title) return [];
+    const config = readConfig(this.o.config);
+    const author = book.authors[0] ?? '';
+    const byTitle = new Map<MetadataSource, Book[]>();
+    for (const title of titleVariants(book.title)) {
+      const { results } = await askSources({ db: this.o.db, log: this.o.log }, ['google', 'openlibrary'], (source) => ({
+        cacheKey: `tidy:${source}:${title}|${author}`.toLowerCase(),
+        load: async () => {
+          await this.sleep(PAUSE_MS);
+          const query = [title, author].filter(Boolean).join(' ');
+          const books =
+            source === 'google'
+              ? await searchGoogleBooks(this.o.fetch, query, config.googleBooksApiKey, 10)
+              : await searchOpenLibrary(this.o.fetch, query);
+          return books.map((b) => ({ sourceId: b.isbn ?? b.title, book: b }));
+        },
+      }));
+      for (const { source, items } of results) {
+        const list = byTitle.get(source) ?? [];
+        for (const { book: b } of items) if (!list.some((x) => x.title === b.title && x.isbn === b.isbn)) list.push(b);
+        byTitle.set(source, list);
+      }
+    }
+    const out: SourceMatch[] = [];
+    for (const [source, candidates] of byTitle) {
+      const inLanguage = candidates.filter((c) => languageMatches(c.language, language));
+      out.push({ source, result: chooseMatch(book, inLanguage.length ? inLanguage : candidates, position) });
+    }
+    return out;
+  }
+
   /** Find the book on Audible: by its ASIN if it has one, otherwise by title and author. */
-  private async lookUp(
+  private async lookUpAudible(
     book: TidyBook,
     language: string,
     numberInFolder?: string,
   ): Promise<LookUp> {
     const region = readConfig(this.o.config).audibleRegion;
+    let wrongAsin = false;
     if (book.asin) {
       const byAsin = await cached(this.o.db, `tidy:asin:${region}:${book.asin}`, KEEP_LOOKUPS, async () => {
         await this.sleep(PAUSE_MS);
         return (await audibleByAsin(this.o.fetch, book.asin!, region)) ?? null;
       });
-      if (byAsin) return { book: byAsin, ...checkAsinMatch(book, byAsin) };
+      // An ASIN that belongs to another book in the series is wrong: look the
+      // book up by its title instead, and say so.
+      if (byAsin && !asinIsAnotherBook(book, byAsin, numberInFolder)) return { book: byAsin, ...checkAsinMatch(book, byAsin) };
+      if (byAsin) wrongAsin = true;
     }
     if (!book.title) return { status: 'not-found', reason: 'This book has no title in Audiobookshelf.' };
     const author = book.authors[0];
@@ -228,25 +310,36 @@ export class TidyService {
       });
       for (const b of found) if (!candidates.some((c) => c.asin === b.asin)) candidates.push(b);
     }
-    const position = book.series.find((s) => s.number) ?? seriesFromTitle(book.title) ?? (numberInFolder ? { number: numberInFolder } : undefined);
+    const position = bookPosition(book) ?? (numberInFolder ? { number: numberInFolder } : undefined);
     // Prefer editions in the admin's language; only look at others if there are none.
     const preferLanguage = (list: AudibleBook[]) => {
       const inLanguage = list.filter((c) => languageMatches(c.language, language));
       return inLanguage.length ? inLanguage : list;
     };
-    const byTitle = chooseMatch(book, preferLanguage(candidates), position) as LookUp;
+    const byTitle = this.flagWrongAsin(chooseMatch(book, preferLanguage(candidates), position) as LookUp, wrongAsin);
     if (byTitle.status !== 'not-found') return byTitle;
 
     // Titles like "Country Mage, Book 03" aren't real titles: look the book up
     // by its series and number among that series' books instead.
-    const hint = seriesHint(book) ?? (numberInFolder && book.series[0] ? { name: book.series[0].name, number: numberInFolder } : undefined);
+    const named = realSeries(book.series)[0];
+    const hint = seriesHint(book) ?? (numberInFolder && named ? { name: named.name, number: numberInFolder } : undefined);
     if (!hint?.number) return byTitle;
     const inSeries = await cached(this.o.db, `tidy:series:${region}:${hint.name}|${author ?? ''}`.toLowerCase(), KEEP_LOOKUPS, async () => {
       await this.sleep(PAUSE_MS);
       return searchAudibleBy(this.o.fetch, { keywords: hint.name, author }, region, 50);
     });
-    const bySeries = chooseBySeries(book, hint, preferLanguage(inSeries)) as LookUp;
+    const bySeries = this.flagWrongAsin(chooseBySeries(book, hint, preferLanguage(inSeries)) as LookUp, wrongAsin);
     return bySeries.status === 'not-found' ? byTitle : bySeries;
+  }
+
+  /** The book had another book's ASIN: replacing it is right, but the admin should see why. */
+  private flagWrongAsin(found: LookUp, wrongAsin: boolean): LookUp {
+    if (!wrongAsin || !found.book) return found;
+    return {
+      ...found,
+      status: 'unsure',
+      reason: [found.reason, 'The ASIN in Audiobookshelf is for another book in the series; fixing it replaces it.'].filter(Boolean).join(' '),
+    };
   }
 
   // ── 2. Apply ──
@@ -355,6 +448,9 @@ export function metadataFor(changes: TidyChange[], source: TidyBook, undoing = f
         break;
       case 'asin':
         update.asin = source.asin ?? (undoing ? null : undefined);
+        break;
+      case 'isbn':
+        update.isbn = source.isbn ?? (undoing ? null : undefined);
         break;
       case 'publishedYear':
         update.publishedYear = source.publishedYear ? String(source.publishedYear) : undoing ? null : undefined;

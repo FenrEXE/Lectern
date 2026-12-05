@@ -46,11 +46,62 @@ export const cleanTitle = (title: string): string =>
  * "A Warm Place" and "Warm Place".
  */
 export function seriesKey(name: string): string {
-  return normalizeText(name)
+  return normalizeText(decodeEntities(name).replace(/&/g, ' and '))
     .replace(/^(the|a|an) /, '')
     .replace(/\b(series|saga|trilogy|duology|books|novels|collection)\b/g, '')
+    .split(' ')
+    // "Monster Girl Island" and "Monster Girl Islands" are the same series.
+    .map((w) => (w.length > 3 && w.endsWith('s') && !w.endsWith('ss') ? w.slice(0, -1) : w))
+    .join(' ')
     .replace(/\s+/g, ' ')
     .trim();
+}
+
+/**
+ * "Big &amp; Bad" → "Big & Bad". Some tools save names with HTML codes in
+ * them; Audiobookshelf then shows them as they are.
+ */
+export function decodeEntities(text: string): string {
+  return text
+    .replace(/&amp;/gi, '&')
+    .replace(/&quot;/gi, '"')
+    .replace(/&#0*39;|&apos;/gi, "'")
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>');
+}
+
+/**
+ * A "series" that is really just a number, left behind by a folder name:
+ * "1", "Book 2", "#3". It's no series at all; its number is still useful.
+ */
+export function isJunkSeries(s: SeriesPosition): boolean {
+  return /^\s*(?:book|vol(?:ume)?|part|#)?\s*\d+(?:\.\d+)?\s*$/i.test(s.name);
+}
+
+/** The book's real series: junk ones left out. */
+export const realSeries = (series: SeriesPosition[]): SeriesPosition[] => series.filter((s) => !isJunkSeries(s));
+
+/** The book number a junk series spells out ("Book 2" → "2"). */
+const junkNumber = (series: SeriesPosition[]): string | undefined => {
+  const junk = series.find(isJunkSeries);
+  const m = junk ? /(\d+(?:\.\d+)?)/.exec(junk.name) : null;
+  return junk?.number ?? (m ? String(Number(m[1])) : undefined);
+};
+
+/**
+ * Genre taglines Audible puts in subtitles: "A Slice of Life Harem LitRPG",
+ * "An Urban Fantasy Adventure", "A Monster Girl Men's Fantasy". They describe
+ * the book; they aren't its name.
+ */
+const TAGLINE_END = new Set([
+  'adventure', 'fantasy', 'litrpg', 'gamelit', 'rpg', 'epic', 'romance', 'romcom', 'novel', 'novella', 'tale', 'story',
+  'saga', 'thriller', 'mystery', 'comedy', 'harem', 'series', 'cultivation', 'progression', 'isekai', 'apocalypse',
+  'survival', 'opera', 'life', 'western', 'horror', 'quest', 'odyssey', 'romp',
+]);
+export function isTagline(text: string): boolean {
+  const words = normalizeText(text).split(' ').filter(Boolean);
+  if (words.length < 2 || !/^(a|an)$/.test(words[0]!)) return false;
+  return TAGLINE_END.has(words[words.length - 1]!) || words.some((w) => w === 'litrpg' || w === 'gamelit' || w === 'harem');
 }
 
 /** Both have a series, and they're different series (not just spelled differently). */
@@ -68,8 +119,26 @@ export function sameSeries(a: string, b: string): boolean {
   return short.length >= 5 && (long.startsWith(`${short} `) || long.endsWith(` ${short}`));
 }
 
-const seriesConflict = (a: SeriesPosition[], b: SeriesPosition[]): boolean =>
-  a.length > 0 && b.length > 0 && !a.some((x) => b.some((y) => sameSeries(x.name, y.name)));
+// Junk series ("1", "Book 2") never conflict: they aren't a series at all.
+const seriesConflict = (a: SeriesPosition[], b: SeriesPosition[]): boolean => {
+  const mine = realSeries(a);
+  return mine.length > 0 && b.length > 0 && !mine.some((x) => b.some((y) => sameSeries(x.name, y.name)));
+};
+
+/**
+ * Two titles that differ only in their number are different books in a series:
+ * "Monster Girl Islands 9" isn't "Monster Girl Islands 5".
+ */
+export function numberClash(a: string, b: string): boolean {
+  const split = (t: string) => {
+    const words = normalizeText(cleanTitle(t)).split(' ').filter(Boolean);
+    return { text: words.filter((w) => !/^\d+$/.test(w)).join(' '), numbers: words.filter((w) => /^\d+$/.test(w)).map(Number) };
+  };
+  const x = split(a);
+  const y = split(b);
+  if (!x.text || x.text !== y.text || !x.numbers.length || !y.numbers.length) return false;
+  return x.numbers.join(',') !== y.numbers.join(',');
+}
 
 /**
  * The book's own name. Audible sometimes titles a book with just its series
@@ -77,21 +146,32 @@ const seriesConflict = (a: SeriesPosition[], b: SeriesPosition[]): boolean =>
  * ("Skulls and Stones"); then the subtitle, without "Series, Book 2" parts, is
  * the title. Otherwise the title as it is.
  */
-export function ownTitle(b: Pick<Book, 'title' | 'subtitle' | 'series'>): string {
-  const seriesNames = (b.series ?? []).map((s) => s.name);
+export function ownTitle(b: Pick<Book, 'title' | 'subtitle' | 'series'>, otherSeries: string[] = []): string {
+  // Audiobookshelf's series count too: Audible sometimes puts a second series
+  // in the subtitle ("Demon Lord Academy 4", subtitle "Demonic Education").
+  const seriesNames = [...(b.series ?? []).map((s) => s.name), ...otherSeries];
   const isSeriesName = (text: string) => seriesNames.some((n) => sameSeries(text, n)) || !!seriesFromTitle(text);
   if (!b.subtitle || !isSeriesName(cleanTitle(b.title))) return b.title;
   const parts = b.subtitle
     .replace(/\s*[([].*?[)\]]/g, '')
     .split(/\s*[:,]\s*|\s[-–]\s/)
     .map((p) => p.trim())
-    .filter((p) => p && !/^book\s*\d/i.test(p) && !isSeriesName(p) && !/\b(series|saga|trilogy)\b/i.test(p));
+    .filter((p) => p && !/^book\s*\d/i.test(p) && !isSeriesName(p) && !/\b(series|saga|trilogy)\b/i.test(p) && !isTagline(p));
   return parts.length ? parts.join(': ') : b.title;
 }
 
-export function toTidyBook(b: Book): TidyBook {
+/** A found book as Tidy compares it. `current`: the book in Audiobookshelf, for its series names. */
+export function toTidyBook(b: Book, current?: Pick<TidyBook, 'series' | 'title'>): TidyBook {
+  let title = ownTitle(b, realSeries(current?.series ?? []).map((s) => s.name));
+  // Audible's title is just the series name ("Blackwood Milk Farm") and the
+  // current title already starts with it ("Blackwood Milk Farm, Book 6"):
+  // keep the current one, minus edition notes. It says more, not less.
+  if (current?.title && (b.series ?? []).some((s) => seriesKey(s.name) === seriesKey(title))) {
+    const mine = current.title.replace(/\s*[([](un)?abridged[)\]]/gi, '').replace(/\s+/g, ' ').trim();
+    if (normalizeText(mine).startsWith(normalizeText(title))) title = mine;
+  }
   return {
-    title: ownTitle(b),
+    title,
     subtitle: b.subtitle,
     authors: b.authors,
     narrators: b.narrators ?? [],
@@ -133,10 +213,13 @@ export function chooseMatch(
   position?: Partial<SeriesPosition> | string,
 ): MatchResult {
   const hint: Partial<SeriesPosition> | undefined =
-    typeof position === 'string' ? { number: position } : position ?? current.series.find((s) => s.number) ?? seriesFromTitle(current.title);
+    typeof position === 'string'
+      ? { number: position }
+      : position ?? bookPosition(current);
 
   // Another number in the same series is another book (book 1 isn't book 2).
   const wrongNumber = (b: Book): boolean => {
+    if (numberClash(current.title, b.title)) return true;
     if (!hint?.number) return false;
     const theirs = (b.series ?? []).filter((s) => s.number && (!hint.name || sameSeries(s.name, hint.name)));
     return theirs.length > 0 && !theirs.some((s) => sameNumber(s.number, hint.number));
@@ -171,7 +254,7 @@ export function chooseMatch(
     return {
       book: best.book,
       status: 'unsure',
-      reason: `Audible has this in “${best.book.series?.[0]?.name}”, Audiobookshelf in “${current.series[0]?.name}”. Fixing it uses Audible’s series.`,
+      reason: `Audible has this in “${best.book.series?.[0]?.name}”, Audiobookshelf in “${realSeries(current.series)[0]?.name}”. Fixing it uses Audible’s series.`,
       seriesDiffers: true,
     };
   }
@@ -179,12 +262,35 @@ export function chooseMatch(
   return { book: best.book, status: 'fix' };
 }
 
+/** The book's place in its series, from Audiobookshelf's series, a junk series ("Book 2") or the title. */
+export function bookPosition(book: TidyBook): Partial<SeriesPosition> | undefined {
+  const real = realSeries(book.series).find((s) => s.number);
+  if (real) return real;
+  const fromTitle = seriesFromTitle(book.title);
+  if (fromTitle) return fromTitle;
+  const junk = junkNumber(book.series);
+  return junk ? { number: junk } : undefined;
+}
+
+/**
+ * The ASIN Audiobookshelf has belongs to another book in the series: its
+ * number on Audible differs from the book's own ("Monster Girl Islands 9"
+ * carrying book 5's ASIN). Then the ASIN is wrong, not the book.
+ */
+export function asinIsAnotherBook(current: TidyBook, found: Book, numberInFolder?: string): boolean {
+  if (numberClash(current.title, found.title)) return true;
+  const position = bookPosition(current) ?? (numberInFolder ? { number: numberInFolder } : undefined);
+  if (!position?.number) return false;
+  const theirs = (found.series ?? []).filter((s) => s.number && (!position.name || sameSeries(s.name, position.name)));
+  return theirs.length > 0 && !theirs.some((s) => sameNumber(s.number, position.number));
+}
+
 /** A book found by the ASIN Audiobookshelf already had: trusted, unless it's plainly another book. */
 export function checkAsinMatch(current: TidyBook, found: Book): Omit<MatchResult, 'book'> {
   if (seriesConflict(current.series, found.series ?? [])) {
     return {
       status: 'unsure',
-      reason: `Audible has this ASIN in “${found.series?.[0]?.name}”, Audiobookshelf in “${current.series[0]?.name}”. Fixing it uses Audible’s series.`,
+      reason: `Audible has this ASIN in “${found.series?.[0]?.name}”, Audiobookshelf in “${realSeries(current.series)[0]?.name}”. Fixing it uses Audible’s series.`,
       seriesDiffers: true,
     };
   }
@@ -236,6 +342,10 @@ export function diff(current: TidyBook, proposed: TidyBook): TidyChange[] {
   if (proposed.asin && proposed.asin !== current.asin) {
     changes.push({ field: 'asin', from: current.asin ?? '—', to: proposed.asin });
   }
+  // An ISBN is only filled in when missing (an ebook's edition is the owner's call).
+  if (proposed.isbn && !current.isbn) {
+    changes.push({ field: 'isbn', from: '—', to: proposed.isbn });
+  }
   if (proposed.publishedYear && !current.publishedYear) {
     changes.push({ field: 'publishedYear', from: '—', to: String(proposed.publishedYear) });
   }
@@ -252,16 +362,21 @@ export function diff(current: TidyBook, proposed: TidyBook): TidyChange[] {
  *    Audiobookshelf, and only correct the book number;
  *  - a different series: leave it (the match is probably another book).
  */
-export function seriesChange(current: SeriesPosition[], proposed: SeriesPosition[]): SeriesPosition[] | undefined {
-  if (proposed.length === 0) return undefined;
+export function seriesChange(currentWithJunk: SeriesPosition[], proposed: SeriesPosition[]): SeriesPosition[] | undefined {
+  // Junk series ("1", "Book 2") are dropped, and HTML codes in names decoded
+  // ("Big &amp; Bad" → "Big & Bad"); neither is a rename.
+  const current = realSeries(currentWithJunk).map((s) => ({ ...s, name: decodeEntities(s.name) }));
+  const cleaned =
+    current.length !== currentWithJunk.length || current.some((s, i) => s.name !== realSeries(currentWithJunk)[i]!.name);
+  if (proposed.length === 0) return cleaned && current.length ? current : undefined;
   if (current.length === 0) return proposed;
   for (const [i, mine] of current.entries()) {
     const theirs = proposed.find((p) => sameSeries(p.name, mine.name));
     if (!theirs) continue;
-    if (!theirs.number || sameNumber(mine.number, theirs.number)) return undefined;
+    if (!theirs.number || sameNumber(mine.number, theirs.number)) return cleaned ? current : undefined;
     return current.map((s, j) => (j === i ? { name: mine.name, number: theirs.number } : s));
   }
-  return undefined;
+  return cleaned ? current : undefined;
 }
 
 /**
@@ -289,7 +404,7 @@ export function seriesFromTitle(title: string): SeriesPosition | undefined {
 
 /** The series position to look a book up by: its own series, or one spelled out in its title. */
 export function seriesHint(book: TidyBook): SeriesPosition | undefined {
-  return book.series.find((s) => s.number) ?? seriesFromTitle(book.title);
+  return realSeries(book.series).find((s) => s.number) ?? seriesFromTitle(book.title);
 }
 
 /**

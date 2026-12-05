@@ -56,7 +56,10 @@ Done and deployed (see the roadmap in `CLAUDE.md`):
    (ntfy), Send to Kindle with a real SMTP account, and the account check with real stats.
    Transmission and Deluge are tested only against fakes of their APIs.
 
-1. **Tidy up still picks wrong or different-series matches sometimes.** The plan was to get a
+1. **Tidy up still picks wrong or different-series matches sometimes.** Dec 5: the scan
+   export arrived (seedbox repo, `tidy-export` branch). The owner's screenshots gave six bugs, fixed
+   in `tidy-fixes-dec5` with `test/tidyDec5.test.ts`: taglines as titles, wrong ASINs trusted,
+   Island/Islands, junk series ("1", "Book 2"), `&amp;`, a second series in the subtitle. Earlier note: The plan was to get a
    real scan export from the server and turn the bad cases into regression tests in
    `packages/server/test/tidy.test.ts`. The owner's server Claude was asked to write
    `tidy-export/scan-<date>.jsonl` (one line per book: current details, proposal, status,
