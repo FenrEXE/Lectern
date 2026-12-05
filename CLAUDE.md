@@ -116,6 +116,16 @@ docker build -t lectern .
 - Check MAM's rules on automated tools before publishing. Treat them as
   binding.
 
+### Torrent clients (torrent/client.ts)
+- Downloads go through one small shape, `TorrentClient` (add, status, fileNames, describe).
+  `ChosenClient` picks qBittorrent, Transmission or Deluge from `TORRENT_CLIENT` on every
+  call, so switching in Settings needs no restart.
+- Transmission (`torrent/transmission.ts`): RPC with the 409 session-id dance; category and
+  tags become labels. Deluge (`torrent/deluge.ts`): Web UI JSON-RPC, signs in, connects to the
+  first daemon if needed; category becomes a lower-case label when the Label plugin is on.
+- `QB_CATEGORY`, `QB_SAVE_PATH`, `QB_PATH_FROM`/`QB_PATH_TO` apply to whichever client is
+  used (names kept so existing setups don't break).
+
 ### qBittorrent: work with any version
 - Decide whether a login worked from the result (an `SID` cookie, then a test call
   such as `/api/v2/app/version`), never from the response text. Versions differ
@@ -141,6 +151,26 @@ docker build -t lectern .
   requests without a profile.
 - Importing never overwrites: if the book's folder already has files, it's
   marked done with "Already in your library".
+- **Account check before every add** (`requests/accountCheck.ts`): from the saved hourly
+  stats plus downloads Lectern started since (`pendingSince`), refuse when the unsatisfied
+  limit would be reached or a non-freeleech torrent is bigger than the upload buffer. The
+  answer is 409 `code: 'account-check'`; the person can choose Add anyway (`force`). Never
+  asks MAM.
+- **Mousetraps that add on their own** are stricter (admin options in Settings → Safety,
+  `option.trap*` in `kv`): keep `trapUnsatReserve` slots free, at most `trapDailyAutoAdds` a
+  day, `trapMinRatio` for non-freeleech, never a snatched torrent or a book already in the
+  library. A trap that hits a limit stays found with the reason and retries hourly
+  (`auto_retry_at`) without searching MAM again.
+- **In your library** (`library/owned.ts`, `POST /api/library/has`): the profile's
+  Audiobookshelf library (ASIN, ISBN, or exact title + same author; read 500 at a time, kept
+  15 minutes, forgotten after an import) and the profile's own requests. Never MAM.
+- **Notifications** (`notify/notifier.ts`): per profile (`users.notify_url`,
+  `notify_format`: ntfy, discord or json), set in Settings → You. Sent when a trap finds or
+  adds a book and when a download is done or fails. A failed notification is logged, never
+  thrown.
+- **Send to Kindle** (`kindle/sender.ts`): an admin sets SMTP (Settings → Connections →
+  Email; `SMTP_*`); each profile sets a `@kindle.com` address and optionally auto-send.
+  Sends the best EPUB/PDF/Word file under 50 MB (no MOBI/AZW3). Uses nodemailer.
 
 ### Audiobookshelf: no guessing
 - Lectern already knows the exact book from its search step. On import it:
@@ -229,8 +259,10 @@ docker build -t lectern .
 5. The new UI and cover caching (small WebP thumbnails), installable on a
    phone ✅ (offline support later)
 6. Profiles with sign-in and separate libraries per person, and an admin
-   Settings panel for all connections ✅. Mousetraps (watch list) ✅. Still to
-   do: the ebook side, new releases
+   Settings panel for all connections ✅. Mousetraps (watch list) ✅. Account
+   checks, "in your library", notifications, Send to Kindle, Transmission and
+   Deluge ✅ (built and unit-tested; to test against the real services). Still
+   to do: the ebook side, new releases
 7. Tidy up: an admin-only tool that fixes existing Audiobookshelf libraries
    (dry run + undo). Details ✅ (built, to test on a real library); folders later
 8. Polish, a one-command install and docs, then check with MAM before sharing.

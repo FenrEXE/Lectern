@@ -19,14 +19,23 @@
 
 - **Searches MAM directly.** One search, results grouped by book (m4b, mp3 and re-uploads
   become one entry, best version first). Only things MAM actually has are listed.
-- **Adds a book in one tap.** Lectern fetches the torrent, hands it to qBittorrent, watches it
+- **Adds a book in one tap.** Lectern fetches the torrent, hands it to your torrent client
+  (qBittorrent, Transmission or Deluge), watches it
   finish, and files it into your library as `Author/Series/Book N - Title/`, with a
   `metadata.json`, the cover, and the right series and book number. Audiobookshelf is told to
   scan, so it appears straight away.
 - **Hardlinks, so seeding keeps working.** No second copy, no extra space.
 - **Author and series pages** in reading order, with one tap to check which books MAM has.
 - **Mousetraps.** Waiting for a book that isn't on MAM yet? Set a mousetrap. Lectern checks
-  about every 12 hours and tells you, or adds it straight away, when it turns up.
+  about every 12 hours and tells you, or adds it straight away, when it turns up. Automatic
+  adds keep unsatisfied slots free, stop at a daily cap and need a healthy ratio.
+- **Looks after your MAM account.** Before every download Lectern checks your unsatisfied
+  count and upload buffer (from numbers it already has) and warns you before you go over.
+- **Knows what you already have.** Search results and book pages say "In your library" when
+  the book is in your Audiobookshelf library, so nobody downloads it twice.
+- **Notifications** to your phone (ntfy, Discord, or any JSON webhook) when a mousetrap finds
+  a book and when a download is ready. Each profile sets its own.
+- **Send to Kindle.** Email finished ebooks to a Kindle, by hand or automatically.
 - **Profiles.** Each person signs in and gets their own audiobook and ebook libraries, their
   own qBittorrent category and their own book language.
 - **Tidy up** (admins): checks an existing Audiobookshelf library against Audible and fixes
@@ -128,10 +137,19 @@ Each section has a **Test connection** button.
 
 - **MyAnonamouse.** In MAM, go to *Preferences → Security*, create a session for Lectern, and
   paste its `mam_id` value. Lock it to the IP (or ASN) that Lectern's traffic comes from.
-- **qBittorrent.** Its Web UI address as Lectern sees it (`http://qbittorrent:8080` in the
-  example compose file). On 5.2 or newer, generate an API key under *Options → Web UI* and paste
-  it; otherwise use the username and password. **Save downloads to** is qBittorrent's path for
-  your torrents folder (`/media/torrents`).
+- **Torrent client.** Pick qBittorrent, Transmission or Deluge.
+  - qBittorrent: its Web UI address as Lectern sees it (`http://qbittorrent:8080` in the
+    example compose file). On 5.2 or newer, generate an API key under *Options → Web UI* and
+    paste it; otherwise use the username and password.
+  - Transmission: its address (`http://transmission:9091`) and, if set, username and password.
+    Lectern's category and tags become labels.
+  - Deluge: the Web UI address (`http://deluge:8112`) and its password. Turn on the Label
+    plugin to see each profile's downloads labelled.
+
+  **Save downloads to** is the client's path for your torrents folder (`/media/torrents`).
+- **Email (optional, for Send to Kindle).** An account Lectern sends from, e.g. Gmail with an
+  app password. Each person then adds their `@kindle.com` address under *Settings → You*, and
+  adds the sending address to Amazon's approved senders.
 - **Audiobookshelf.** `http://audiobookshelf:80` and an API key from an **admin** account
   (*Settings → API Keys* in Audiobookshelf), so Lectern can see every library.
 - **Book information.** Works without setup. A free

@@ -13,7 +13,7 @@
 //    With many traps, checks simply stretch out further than 12 hours.
 //
 // Safe by design, for traps that add on their own (an admin can tune these in
-// Settings → Downloads):
+// Settings → Safety):
 //  - a few unsatisfied-torrent slots are always left free for adding by hand;
 //  - at most a few automatic adds a day, across all traps;
 //  - torrents that cost ratio only when the ratio is comfortably high;
