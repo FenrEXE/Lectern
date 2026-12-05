@@ -350,9 +350,11 @@ export interface TidyBook {
   publishedYear?: number;
   hasCover: boolean;
   coverUrl?: string;
+  /** On a proposal: the sources that agree on it, most trusted first. */
+  sources?: MetadataSource[];
 }
 
-export type TidyField = 'title' | 'subtitle' | 'authors' | 'narrators' | 'series' | 'asin' | 'publishedYear' | 'cover';
+export type TidyField = 'title' | 'subtitle' | 'authors' | 'narrators' | 'series' | 'asin' | 'isbn' | 'publishedYear' | 'cover';
 
 /** One suggested change, ready to show: "Series: Mistborn #1 → Mistborn #2". */
 export interface TidyChange {

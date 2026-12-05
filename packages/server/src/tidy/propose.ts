@@ -342,6 +342,10 @@ export function diff(current: TidyBook, proposed: TidyBook): TidyChange[] {
   if (proposed.asin && proposed.asin !== current.asin) {
     changes.push({ field: 'asin', from: current.asin ?? '—', to: proposed.asin });
   }
+  // An ISBN is only filled in when missing (an ebook's edition is the owner's call).
+  if (proposed.isbn && !current.isbn) {
+    changes.push({ field: 'isbn', from: '—', to: proposed.isbn });
+  }
   if (proposed.publishedYear && !current.publishedYear) {
     changes.push({ field: 'publishedYear', from: '—', to: String(proposed.publishedYear) });
   }

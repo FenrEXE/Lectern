@@ -220,6 +220,18 @@ docker build -t lectern .
   different books (`numberClash`), and an ASIN in Audiobookshelf that Audible says
   is another book of the series is ignored (`asinIsAnotherBook`): the book is
   looked up by title and the replacement is "needs a look".
+  **Three sources, weighed** (`tidy/weigh.ts`): Audible is asked first. Google
+  Books and Open Library are asked too (same `chooseMatch` rules, answers cached,
+  resting after a limit) for ebooks, and for audiobooks whenever Audible isn't a
+  clean fix or would change the title, series or authors. Matches that are the
+  same book are grouped (`sameWork`); each group is weighted by source trust
+  (`SOURCE_WEIGHT`: Audible first for audiobooks, Google first for ebooks) times
+  certainty. The heaviest wins and is merged (most trusted source first, others
+  fill an ISBN, year, series). Agreement turns "title differs a little" into a
+  fix; a weighty rival group, or the most trusted source picking another book,
+  makes it "needs a look"; not on the main source needs two agreeing others to
+  be a fix. Ebooks never get an Audible ASIN or narrators. An ISBN is only
+  filled when missing. Proposals list the agreeing `sources`.
 
 ### Profiles, sign-in and settings
 - Every `/api` route needs a signed-in profile except health, sign-in and

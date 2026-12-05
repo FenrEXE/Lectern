@@ -1,7 +1,7 @@
 // What Lectern needs from Audiobookshelf: list its libraries (so the admin can
 // pick one per profile), "scan this library" (so a newly filed book shows up
 // straight away), and, for Tidy up, read books and fix their details.
-import type { SeriesPosition, TidyBook } from '@lectern/shared';
+import type { MediaKind, SeriesPosition, TidyBook } from '@lectern/shared';
 import { USER_AGENT, type FetchFn } from '../http.js';
 
 type AbsSettings = { url?: string; apiKey?: string };
@@ -20,6 +20,8 @@ export interface AbsItem {
   /** Folder inside the library, e.g. "Brandon Sanderson/Mistborn/Book 1". */
   relPath?: string;
   isMissing: boolean;
+  /** Audio files, or only an ebook. Decides which source is trusted most. */
+  kind: MediaKind;
   book: TidyBook;
 }
 
@@ -31,6 +33,7 @@ export interface AbsMetadataUpdate {
   narrators?: string[];
   series?: Array<{ name: string; sequence: string | null }>;
   asin?: string | null;
+  isbn?: string | null;
   publishedYear?: string | null;
 }
 
@@ -44,6 +47,16 @@ const splitNames = (v: unknown): string[] => (str(v) ?? '').split(/\s*,\s*/).fil
  * objects (authors: [{name}], series: [{name, sequence}]) or, in short lists,
  * flat text ("authorName": "A, B", "seriesName": "Mistborn #1"). Both work.
  */
+/** An item with audio is an audiobook; one with only an ebook file is an ebook. */
+function itemKind(media: Obj): MediaKind {
+  const audio =
+    (Array.isArray(media.audioFiles) && media.audioFiles.length > 0) ||
+    (typeof media.numAudioFiles === 'number' && media.numAudioFiles > 0) ||
+    (typeof media.duration === 'number' && media.duration > 0);
+  const ebook = isObj(media.ebookFile) || !!str(media.ebookFormat);
+  return !audio && ebook ? 'ebook' : 'audiobook';
+}
+
 export function parseAbsItem(raw: unknown): AbsItem | undefined {
   if (!isObj(raw) || !str(raw.id)) return undefined;
   const media = isObj(raw.media) ? raw.media : {};
@@ -74,6 +87,7 @@ export function parseAbsItem(raw: unknown): AbsItem | undefined {
     id: str(raw.id)!,
     relPath: str(raw.relPath),
     isMissing: raw.isMissing === true,
+    kind: itemKind(media),
     book: {
       title: str(m.title) ?? '',
       subtitle: str(m.subtitle),

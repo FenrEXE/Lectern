@@ -1,7 +1,15 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
-import type { TidyItem, TidyRunResponse, TidyStatus } from '@lectern/shared';
+import type { MetadataSource, TidyItem, TidyRunResponse, TidyStatus } from '@lectern/shared';
 import { api, type AbsLibrary } from '../../api';
+
+const SOURCE_NAMES: Record<MetadataSource, string> = { audible: 'Audible', google: 'Google Books', openlibrary: 'Open Library' };
+/** "Audible and Google Books agree": shown when more than one source backs a proposal. */
+const agreed = (i: TidyItem): string | undefined => {
+  const s = i.proposed?.sources ?? [];
+  if (s.length < 2) return undefined;
+  return `${s.map((x) => SOURCE_NAMES[x]).join(' and ')} agree`;
+};
 
 // Tidy up: check a whole Audiobookshelf library against Audible, then fix the
 // books you pick. Details only (title, author, series, narrator, ASIN, year,
@@ -32,6 +40,7 @@ const fieldNames: Record<string, string> = {
   series: 'Series',
   asin: 'ASIN',
   publishedYear: 'Year',
+  isbn: 'ISBN',
   cover: 'Cover',
 };
 
@@ -132,8 +141,8 @@ onBeforeUnmount(() => clearTimeout(timer));
   <section class="panel">
     <h3>Tidy up a library</h3>
     <p class="panel-lead">
-      Checks every book in an Audiobookshelf library against Audible and lists what’s wrong: titles, authors, series and book
-      numbers, narrators, missing covers. Scanning changes nothing. You pick what to fix, and every run can be undone. Files and
+      Checks every book in an Audiobookshelf library against Audible, Google Books and Open Library, weighs what they say, and
+      lists what’s wrong: titles, authors, series and book numbers, narrators, ISBNs, missing covers. Scanning changes nothing. You pick what to fix, and every run can be undone. Files and
       folders are never moved.
     </p>
 
@@ -197,6 +206,7 @@ onBeforeUnmount(() => clearTimeout(timer));
             Undo this book
           </button>
           <p v-if="i.reason" class="muted small reason">{{ i.reason }}</p>
+          <p v-else-if="agreed(i)" class="muted small reason">{{ agreed(i) }}.</p>
           <dl class="changes">
             <template v-for="c in i.changes" :key="c.field">
               <dt>{{ fieldNames[c.field] }}</dt>
