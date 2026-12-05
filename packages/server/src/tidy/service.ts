@@ -17,7 +17,21 @@ import { readConfig, type ConfigSource } from '../config.js';
 import type { Db } from '../db.js';
 import type { FetchFn } from '../http.js';
 import { audibleByAsin, searchAudibleBy, type AudibleBook } from '../metadata/audible.js';
-import { checkAsinMatch, chooseBySeries, chooseMatch, type MatchResult, diff, finalProposal, numberFromPath, seriesFromTitle, seriesHint, titleVariants, toTidyBook } from './propose.js';
+import {
+  asinIsAnotherBook,
+  bookPosition,
+  checkAsinMatch,
+  chooseBySeries,
+  chooseMatch,
+  type MatchResult,
+  diff,
+  finalProposal,
+  numberFromPath,
+  realSeries,
+  seriesHint,
+  titleVariants,
+  toTidyBook,
+} from './propose.js';
 
 const KEEP_LOOKUPS = 30 * 24 * HOUR;
 const PAUSE_MS = 250;
@@ -186,7 +200,7 @@ export class TidyService {
             status = found.status;
             reason = found.reason;
             if (found.book) {
-              proposed = finalProposal(item.book, toTidyBook(found.book), found.seriesDiffers);
+              proposed = finalProposal(item.book, toTidyBook(found.book, item.book), found.seriesDiffers);
               changes = diff(item.book, proposed);
               if (changes.length === 0) status = 'ok';
             }
@@ -210,12 +224,16 @@ export class TidyService {
     numberInFolder?: string,
   ): Promise<LookUp> {
     const region = readConfig(this.o.config).audibleRegion;
+    let wrongAsin = false;
     if (book.asin) {
       const byAsin = await cached(this.o.db, `tidy:asin:${region}:${book.asin}`, KEEP_LOOKUPS, async () => {
         await this.sleep(PAUSE_MS);
         return (await audibleByAsin(this.o.fetch, book.asin!, region)) ?? null;
       });
-      if (byAsin) return { book: byAsin, ...checkAsinMatch(book, byAsin) };
+      // An ASIN that belongs to another book in the series is wrong: look the
+      // book up by its title instead, and say so.
+      if (byAsin && !asinIsAnotherBook(book, byAsin, numberInFolder)) return { book: byAsin, ...checkAsinMatch(book, byAsin) };
+      if (byAsin) wrongAsin = true;
     }
     if (!book.title) return { status: 'not-found', reason: 'This book has no title in Audiobookshelf.' };
     const author = book.authors[0];
@@ -228,25 +246,36 @@ export class TidyService {
       });
       for (const b of found) if (!candidates.some((c) => c.asin === b.asin)) candidates.push(b);
     }
-    const position = book.series.find((s) => s.number) ?? seriesFromTitle(book.title) ?? (numberInFolder ? { number: numberInFolder } : undefined);
+    const position = bookPosition(book) ?? (numberInFolder ? { number: numberInFolder } : undefined);
     // Prefer editions in the admin's language; only look at others if there are none.
     const preferLanguage = (list: AudibleBook[]) => {
       const inLanguage = list.filter((c) => languageMatches(c.language, language));
       return inLanguage.length ? inLanguage : list;
     };
-    const byTitle = chooseMatch(book, preferLanguage(candidates), position) as LookUp;
+    const byTitle = this.flagWrongAsin(chooseMatch(book, preferLanguage(candidates), position) as LookUp, wrongAsin);
     if (byTitle.status !== 'not-found') return byTitle;
 
     // Titles like "Country Mage, Book 03" aren't real titles: look the book up
     // by its series and number among that series' books instead.
-    const hint = seriesHint(book) ?? (numberInFolder && book.series[0] ? { name: book.series[0].name, number: numberInFolder } : undefined);
+    const named = realSeries(book.series)[0];
+    const hint = seriesHint(book) ?? (numberInFolder && named ? { name: named.name, number: numberInFolder } : undefined);
     if (!hint?.number) return byTitle;
     const inSeries = await cached(this.o.db, `tidy:series:${region}:${hint.name}|${author ?? ''}`.toLowerCase(), KEEP_LOOKUPS, async () => {
       await this.sleep(PAUSE_MS);
       return searchAudibleBy(this.o.fetch, { keywords: hint.name, author }, region, 50);
     });
-    const bySeries = chooseBySeries(book, hint, preferLanguage(inSeries)) as LookUp;
+    const bySeries = this.flagWrongAsin(chooseBySeries(book, hint, preferLanguage(inSeries)) as LookUp, wrongAsin);
     return bySeries.status === 'not-found' ? byTitle : bySeries;
+  }
+
+  /** The book had another book's ASIN: replacing it is right, but the admin should see why. */
+  private flagWrongAsin(found: LookUp, wrongAsin: boolean): LookUp {
+    if (!wrongAsin || !found.book) return found;
+    return {
+      ...found,
+      status: 'unsure',
+      reason: [found.reason, 'The ASIN in Audiobookshelf is for another book in the series; fixing it replaces it.'].filter(Boolean).join(' '),
+    };
   }
 
   // ── 2. Apply ──
