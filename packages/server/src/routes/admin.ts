@@ -2,7 +2,7 @@
 //
 // GET  /api/admin/settings            connection settings (secrets masked) and options
 // PUT  /api/admin/settings            { values?: {KEY: string|null}, options?: {...} }
-// POST /api/admin/test/:service       mam | qbittorrent | audiobookshelf | google | smtp
+// POST /api/admin/test/:service       mam | torrent | audiobookshelf | google | smtp
 // GET  /api/admin/abs/libraries       Audiobookshelf's libraries, to pick one per profile
 // GET  /api/admin/folders?path=       folders on the server, to pick a library folder
 // GET  /api/admin/hardlink-check?dir=  will books be hardlinked into this library folder, or copied?
@@ -26,7 +26,7 @@ import type { MamClient } from '../mam/client.js';
 import { MamError } from '../mam/parse.js';
 import { searchGoogleBooks } from '../metadata/googleBooks.js';
 import { testSmtp } from '../kindle/sender.js';
-import type { QbClient } from '../qbittorrent/client.js';
+import type { TorrentClient } from '../torrent/client.js';
 import { SettingsError, type AppOptions, type SettingView, type Settings } from '../settings.js';
 
 /** What the admin panel's Connections tab gets. */
@@ -43,7 +43,8 @@ export interface AdminDeps {
   users: UserStore;
   sessions: SessionStore;
   mam: MamClient;
-  qb: QbClient;
+  /** The chosen torrent client. */
+  client: TorrentClient;
   abs: AbsClient;
   fetch: FetchFn;
   /** Where downloads land, as Lectern sees them. */
@@ -159,10 +160,11 @@ export function adminRoutes(app: FastifyInstance, deps: AdminDeps): void {
           const e = err as MamError;
           return { ok: false, message: e.message };
         }
+      // "qbittorrent" tests whichever torrent client is chosen (kept for older web apps).
       case 'qbittorrent':
+      case 'torrent':
         try {
-          const version = await deps.qb.version();
-          return { ok: true, message: `Signed in to qBittorrent ${version.trim()} ${deps.qb.usesApiKey() ? 'with the API key' : 'with the username and password'}.` };
+          return { ok: true, message: await deps.client.describe() };
         } catch (err) {
           return { ok: false, message: (err as Error).message };
         }

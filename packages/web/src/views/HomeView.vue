@@ -16,7 +16,7 @@ const trapsFound = ref(0);
 
 const serviceNames: Record<keyof StatusResponse['services'], string> = {
   mam: 'MyAnonamouse',
-  qbittorrent: 'qBittorrent',
+  qbittorrent: 'Torrent client',
   audiobookshelf: 'Audiobookshelf',
 };
 

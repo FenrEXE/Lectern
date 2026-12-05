@@ -318,7 +318,7 @@ describe('connection settings', () => {
     const { app, asAdmin } = await testApp({ QB_URL: 'http://qb:8080', QB_PASS: 'pw', QB_API_KEY: 'qbt_abcdefghijklmnopqrstuvwxyz12' }, { fetch: fetchFn });
     expect((await asAdmin({ method: 'POST', url: '/api/admin/test/qbittorrent' })).json()).toEqual({
       ok: true,
-      message: 'Signed in to qBittorrent v5.2.0 with the API key.',
+      message: 'qBittorrent v5.2.0, signed in with the API key.',
     });
     const sent = fetchFn.calls.find((c) => c.url.includes('/app/version'))!;
     expect((sent.init?.headers as Record<string, string>).Authorization).toBe('Bearer qbt_abcdefghijklmnopqrstuvwxyz12');
@@ -345,7 +345,7 @@ describe('connection settings', () => {
     const { app, asAdmin } = await testApp({ QB_URL: 'http://qb:8080', ABS_URL: 'http://abs', ABS_API_KEY: 'k' }, { fetch: fetchFn });
     expect((await asAdmin({ method: 'POST', url: '/api/admin/test/qbittorrent' })).json()).toEqual({
       ok: true,
-      message: 'Signed in to qBittorrent v5.0.4 with the username and password.',
+      message: 'qBittorrent v5.0.4, signed in with the username and password.',
     });
     expect((await asAdmin({ method: 'POST', url: '/api/admin/test/audiobookshelf' })).json().ok).toBe(true);
     expect((await asAdmin({ url: '/api/admin/abs/libraries' })).json()).toEqual([

@@ -17,7 +17,7 @@ import type { FetchFn } from '../http.js';
 import { chooseFiles, importBook } from '../library/importer.js';
 import type { MamClient } from '../mam/client.js';
 import { MamError } from '../mam/parse.js';
-import { hasError, isFinished, QbError, type QbClient } from '../qbittorrent/client.js';
+import { TorrentClientError, type TorrentClient } from '../torrent/client.js';
 import type { Note } from '../notify/notifier.js';
 import { checkAccount, pendingSince, type AccountCheckInput, type AccountProblem } from './accountCheck.js';
 import { torrentInfoHash, TorrentFileError } from '../torrent/torrentFile.js';
@@ -80,7 +80,8 @@ export interface RequestServiceOptions {
   users?: UserStore;
   fetch: FetchFn;
   mam: MamClient;
-  qb: QbClient;
+  /** The torrent client chosen in Settings (qBittorrent, Transmission or Deluge). */
+  client: TorrentClient;
   abs: AbsClient;
   /** The MAM account's last saved numbers (never asks MAM). */
   stats?: () => MamStats | null;
@@ -140,9 +141,14 @@ export class RequestService {
     return kind === 'ebook' ? `${base}-Ebook` : base;
   }
 
+  /** The chosen torrent client has an address. */
+  clientConfigured(): boolean {
+    return this.o.client.isConfigured();
+  }
+
   /** Whether "Add to Library" is set up for this kind of book (for this profile). */
   canAdd(kind: MediaKind, user?: Profile | null): boolean {
-    return this.o.mam.isConfigured() && this.o.qb.isConfigured() && !!this.libraryFor(user?.id, kind).dir;
+    return this.o.mam.isConfigured() && this.o.client.isConfigured() && !!this.libraryFor(user?.id, kind).dir;
   }
 
   /** The newest requests: one profile's, or everyone's (for an admin). */
@@ -193,7 +199,7 @@ export class RequestService {
         `Your profile doesn’t have ${input.kind === 'ebook' ? 'an ebook' : 'an audiobook'} library folder yet. An admin can set one in Settings.`,
       );
     }
-    if (!this.o.qb.isConfigured()) throw new RequestError('qBittorrent isn’t set up yet.');
+    if (!this.o.client.isConfigured()) throw new RequestError(`${this.o.client.label} isn’t set up yet.`);
     if (!this.o.mam.isConfigured()) throw new RequestError('MAM isn’t set up yet.');
 
     // The same torrent already requested by this profile (and not failed) → show that one.
@@ -276,20 +282,19 @@ export class RequestService {
       const hash = torrentInfoHash(file);
       const { savePath } = this.config.qbittorrent;
       const category = this.categoryFor(req.userId, req.kind);
-      await this.o.qb.ensureCategory(category, savePath);
-      await this.o.qb.addTorrent(file, { category, savePath, tags: qbTags(req.kind, req.torrentId).join(',') });
+      await this.o.client.add(file, { category, savePath, tags: qbTags(req.kind, req.torrentId) });
 
-      // Don't trust qBittorrent's reply text; check the torrent is really there.
-      let found = await this.o.qb.torrent(hash);
+      // Don't trust the client's reply text; check the torrent is really there.
+      let found = await this.o.client.status(hash);
       for (let i = 0; !found && i < 4; i++) {
         await this.sleep(1_000);
-        found = await this.o.qb.torrent(hash);
+        found = await this.o.client.status(hash);
       }
-      if (!found) throw new RequestError('qBittorrent didn’t take the torrent. Check its log.');
+      if (!found) throw new RequestError(`${this.o.client.label} didn’t take the torrent. Check its log.`);
 
       this.o.db.prepare('UPDATE requests SET info_hash = ? WHERE id = ?').run(hash, id);
       this.update(id, { status: 'downloading', progress: found.progress, message: null });
-      this.o.log?.info({ id, hash }, 'Sent to qBittorrent');
+      this.o.log?.info({ id, hash, client: this.o.client.label }, 'Sent to the torrent client');
       void this.watch();
     } catch (err) {
       this.fail(id, err);
@@ -304,18 +309,17 @@ export class RequestService {
       const rows = this.o.db.prepare("SELECT * FROM requests WHERE status = 'downloading'").all() as Row[];
       for (const row of rows) {
         try {
-          const t = await this.o.qb.torrent(row.info_hash ?? '');
+          const t = await this.o.client.status(row.info_hash ?? '');
           if (!t) {
-            this.update(row.id, { status: 'failed', message: 'The torrent isn’t in qBittorrent any more.' });
+            this.update(row.id, { status: 'failed', message: `The torrent isn’t in ${this.o.client.label} any more.` });
             continue;
           }
-          if (hasError(t)) {
-            this.update(row.id, { status: 'failed', message: `qBittorrent reports a problem (${t.state}).` });
+          if (t.error) {
+            this.update(row.id, { status: 'failed', message: `${this.o.client.label} reports a problem (${t.state}).` });
             continue;
           }
-          const eta = t.eta > 0 && t.eta < 8_640_000 ? t.eta : null;
-          this.update(row.id, { progress: Math.min(1, t.progress), eta_seconds: eta });
-          if (isFinished(t)) await this.importFinished(row.id, t.save_path);
+          this.update(row.id, { progress: t.progress, eta_seconds: t.etaSeconds ?? null });
+          if (t.finished) await this.importFinished(row.id, t.savePath);
         } catch (err) {
           // qBittorrent unreachable etc.: leave it downloading and try again next time.
           this.o.log?.warn({ id: row.id, err: String(err) }, 'Couldn’t check download');
@@ -336,7 +340,7 @@ export class RequestService {
       if (!library) throw new RequestError('This profile has no library folder for this kind of book.');
 
       const saveDir = this.localPath(qbSavePath);
-      const names = (await this.o.qb.files(row.info_hash!)).map((f) => f.name);
+      const names = await this.o.client.fileNames(row.info_hash!);
       const files = chooseFiles(req.kind, saveDir, names);
       if (files.length === 0) {
         throw new RequestError(`The download has no ${req.kind === 'ebook' ? 'ebook' : 'audio'} files Lectern recognises.`);
@@ -383,7 +387,7 @@ export class RequestService {
   }
 
   private fail(id: number, err: unknown): void {
-    const known = err instanceof RequestError || err instanceof MamError || err instanceof QbError || err instanceof TorrentFileError;
+    const known = err instanceof RequestError || err instanceof MamError || err instanceof TorrentClientError || err instanceof TorrentFileError;
     const fsCode = (err as NodeJS.ErrnoException).code;
     const message = known
       ? (err as Error).message

@@ -252,7 +252,7 @@ export const api = {
     settings: () => request<AdminSettings>('/api/admin/settings'),
     saveSettings: (changes: { values?: Record<string, string | null>; options?: Partial<AppOptions> }) =>
       put<AdminSettings>('/api/admin/settings', changes),
-    test: (service: 'mam' | 'qbittorrent' | 'audiobookshelf' | 'google' | 'smtp') => post<TestResult>(`/api/admin/test/${service}`),
+    test: (service: 'mam' | 'torrent' | 'audiobookshelf' | 'google' | 'smtp') => post<TestResult>(`/api/admin/test/${service}`),
     absLibraries: () => request<AbsLibrary[]>('/api/admin/abs/libraries'),
     tidy: () => request<TidyRunResponse>('/api/admin/tidy'),
     tidyScan: (libraryId: string) => post<TidyRun>('/api/admin/tidy/scan', { libraryId }),

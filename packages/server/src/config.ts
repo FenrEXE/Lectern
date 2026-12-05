@@ -23,6 +23,18 @@ const schema = z.object({
   TRUST_PROXY: optional,
   MAM_ID: optional,
   MAM_REQUIRE_INTERFACE: optional,
+  TORRENT_CLIENT: z
+    .string()
+    .trim()
+    .toLowerCase()
+    .transform((v) => v || 'qbittorrent')
+    .pipe(z.enum(['qbittorrent', 'transmission', 'deluge']))
+    .default('qbittorrent'),
+  TR_URL: optionalUrl,
+  TR_USER: optional,
+  TR_PASS: optional,
+  DELUGE_URL: optionalUrl,
+  DELUGE_PASS: optional,
   QB_URL: optionalUrl,
   QB_USER: optional,
   QB_PASS: optional,
@@ -69,6 +81,17 @@ export interface Config {
     /** A network interface (e.g. "wg0") that must exist before Lectern talks to MAM. */
     requireInterface?: string;
   };
+  /** Which torrent client gets the downloads, and how to reach Transmission or Deluge. */
+  torrentClient: {
+    type: 'qbittorrent' | 'transmission' | 'deluge';
+    transmission: { url?: string; username?: string; password?: string };
+    deluge: { url?: string; password?: string };
+  };
+  /**
+   * qBittorrent's connection, plus settings for whichever client is used (the
+   * QB_ names are kept so existing setups don't break): category, save path,
+   * and the path mapping.
+   */
   qbittorrent: {
     url?: string;
     username?: string;
@@ -131,6 +154,11 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     logLevel: e.LOG_LEVEL,
     trustProxy: parseTrustProxy(e.TRUST_PROXY),
     mam: { cookie: mamCookie || undefined, requireInterface: e.MAM_REQUIRE_INTERFACE },
+    torrentClient: {
+      type: e.TORRENT_CLIENT,
+      transmission: { url: trimSlash(e.TR_URL), username: e.TR_USER, password: e.TR_PASS },
+      deluge: { url: trimSlash(e.DELUGE_URL), password: e.DELUGE_PASS },
+    },
     qbittorrent: {
       url: trimSlash(e.QB_URL),
       username: e.QB_USER,

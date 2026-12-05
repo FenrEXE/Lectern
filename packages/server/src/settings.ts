@@ -19,6 +19,12 @@ import { deleteSetting, type Db } from './db.js';
 /** Settings the admin panel can change, with the environment variable each overrides. */
 export const EDITABLE_SETTINGS = [
   'MAM_ID',
+  'TORRENT_CLIENT',
+  'TR_URL',
+  'TR_USER',
+  'TR_PASS',
+  'DELUGE_URL',
+  'DELUGE_PASS',
   'QB_URL',
   'QB_USER',
   'QB_PASS',
@@ -41,7 +47,7 @@ export const EDITABLE_SETTINGS = [
 
 export type SettingKey = (typeof EDITABLE_SETTINGS)[number];
 
-export const SECRET_SETTINGS: ReadonlySet<SettingKey> = new Set(['MAM_ID', 'QB_PASS', 'QB_API_KEY', 'ABS_API_KEY', 'GOOGLE_BOOKS_API_KEY', 'SMTP_PASS']);
+export const SECRET_SETTINGS: ReadonlySet<SettingKey> = new Set(['MAM_ID', 'QB_PASS', 'QB_API_KEY', 'ABS_API_KEY', 'GOOGLE_BOOKS_API_KEY', 'SMTP_PASS', 'TR_PASS', 'DELUGE_PASS']);
 
 /** Lectern-only options that have no environment variable. */
 export interface AppOptions {
@@ -88,6 +94,8 @@ const ADDRESS_SECRETS = [
     ],
   },
   { address: 'ABS_URL', service: 'Audiobookshelf', secrets: [{ key: 'ABS_API_KEY', what: 'API key' }] },
+  { address: 'TR_URL', service: 'Transmission', secrets: [{ key: 'TR_PASS', what: 'password' }] },
+  { address: 'DELUGE_URL', service: 'Deluge', secrets: [{ key: 'DELUGE_PASS', what: 'password' }] },
   { address: 'SMTP_HOST', service: 'the email server', secrets: [{ key: 'SMTP_PASS', what: 'password' }] },
 ] as const;
 

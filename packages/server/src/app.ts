@@ -14,6 +14,9 @@ import type { FetchFn } from './http.js';
 import { AbsClient } from './audiobookshelf/client.js';
 import { MamClient, type MamClientOptions } from './mam/client.js';
 import { QbClient } from './qbittorrent/client.js';
+import { ChosenClient } from './torrent/client.js';
+import { TransmissionClient } from './torrent/transmission.js';
+import { DelugeClient } from './torrent/deluge.js';
 import { RequestService } from './requests/service.js';
 import { adminRoutes } from './routes/admin.js';
 import { authRoutes } from './routes/auth.js';
@@ -91,6 +94,12 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
 
   const mam = new MamClient({ db: opts.db, config, fetch: fetchFn, log: app.log, ...opts.mam });
   const qb = new QbClient(() => config().qbittorrent, fetchFn);
+  // The torrent client chosen in Settings; switching needs no restart.
+  const client = new ChosenClient(() => config().torrentClient.type, {
+    qbittorrent: qb,
+    transmission: new TransmissionClient(() => config().torrentClient.transmission, fetchFn),
+    deluge: new DelugeClient(() => config().torrentClient.deluge, fetchFn),
+  });
   const abs = new AbsClient(() => config().audiobookshelf, fetchFn);
   const mamStats = new MamStatsService({ db: opts.db, mam, log: app.log });
   const notifier = new Notifier({ db: opts.db, fetch: fetchFn, log: app.log });
@@ -109,7 +118,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
     users,
     fetch: fetchFn,
     mam,
-    qb,
+    client,
     abs,
     stats: () => mamStats.read().stats,
     notify,
@@ -118,7 +127,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
 
   healthRoutes(app, config, mam, requests, opts.version);
   authRoutes(app, { users, sessions, limiter: new LoginLimiter(), settings, config, setupCode: opts.setupCode });
-  adminRoutes(app, { settings, config, users, sessions, mam, qb, abs, fetch: fetchFn, downloadsFolder: () => requests.downloadsFolder() });
+  adminRoutes(app, { settings, config, users, sessions, mam, client, abs, fetch: fetchFn, downloadsFolder: () => requests.downloadsFolder() });
   searchRoutes(app, { db: opts.db, config, fetch: fetchFn, mam });
   browseRoutes(app, { db: opts.db, config, fetch: fetchFn });
   coverRoutes(app, { dataDir: config().dataDir, fetch: fetchFn });

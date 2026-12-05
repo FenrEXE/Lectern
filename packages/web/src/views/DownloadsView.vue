@@ -71,7 +71,7 @@ function minutes(seconds?: number): string {
 function statusText(r: LibraryRequest): string {
   switch (r.status) {
     case 'sending':
-      return 'Sending to qBittorrent…';
+      return 'Sending to the torrent client…';
     case 'downloading':
       return ['Downloading', `${Math.floor(r.progress * 100)}%`, minutes(r.etaSeconds)].filter(Boolean).join(' · ');
     case 'importing':

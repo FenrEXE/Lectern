@@ -7,7 +7,8 @@ import { api, type SettingView, type TestResult } from '../../api';
 // here wins. Secrets are never shown again once saved, only their last few
 // characters, and are replaced by typing a new one.
 
-type Service = 'mam' | 'qbittorrent' | 'audiobookshelf' | 'google' | 'smtp';
+type Service = 'mam' | 'torrent' | 'audiobookshelf' | 'google' | 'smtp';
+type ClientType = 'qbittorrent' | 'transmission' | 'deluge';
 
 interface FieldDef {
   key: string;
@@ -16,6 +17,8 @@ interface FieldDef {
   placeholder?: string;
   options?: Array<{ value: string; label: string }>;
   advanced?: boolean;
+  /** Only shown for this torrent client. */
+  client?: ClientType;
 }
 
 interface GroupDef {
@@ -48,29 +51,44 @@ const groups: GroupDef[] = [
     ],
   },
   {
-    id: 'qbittorrent',
-    title: 'qBittorrent',
+    id: 'torrent',
+    title: 'Torrent client',
     lead: 'Where Lectern sends downloads, and watches them finish.',
     fields: [
-      { key: 'QB_URL', label: 'Web UI address', placeholder: 'http://localhost:8080', hint: 'Changing it? Type the password or API key again too.' },
+      {
+        key: 'TORRENT_CLIENT',
+        label: 'Client',
+        options: [
+          { value: 'qbittorrent', label: 'qBittorrent' },
+          { value: 'transmission', label: 'Transmission' },
+          { value: 'deluge', label: 'Deluge' },
+        ],
+      },
+      { key: 'QB_URL', label: 'Web UI address', placeholder: 'http://localhost:8080', hint: 'Changing it? Type the password or API key again too.', client: 'qbittorrent' },
       {
         key: 'QB_API_KEY',
         label: 'API key (qBittorrent 5.2+)',
         hint: 'qBittorrent → Options → Web UI → API Key. When set, it’s used instead of the username and password, so changing the password won’t break Lectern.',
+        client: 'qbittorrent',
       },
-      { key: 'QB_USER', label: 'Username', hint: 'For older versions, or without a key. Leave both blank if qBittorrent skips sign-in for local addresses.' },
-      { key: 'QB_PASS', label: 'Password' },
+      { key: 'QB_USER', label: 'Username', hint: 'For older versions, or without a key. Leave both blank if qBittorrent skips sign-in for local addresses.', client: 'qbittorrent' },
+      { key: 'QB_PASS', label: 'Password', client: 'qbittorrent' },
+      { key: 'TR_URL', label: 'Address', placeholder: 'http://transmission:9091', hint: 'Changing it? Type the password again too.', client: 'transmission' },
+      { key: 'TR_USER', label: 'Username', hint: 'Leave blank if Transmission doesn’t ask for one.', client: 'transmission' },
+      { key: 'TR_PASS', label: 'Password', client: 'transmission' },
+      { key: 'DELUGE_URL', label: 'Web UI address', placeholder: 'http://deluge:8112', hint: 'Changing it? Type the password again too.', client: 'deluge' },
+      { key: 'DELUGE_PASS', label: 'Web UI password', hint: 'Turn on the Label plugin to see each profile’s downloads labelled.', client: 'deluge' },
       {
         key: 'QB_CATEGORY',
         label: 'Fallback category',
         placeholder: 'lectern',
-        hint: 'Each profile’s downloads get their own category: their name for audiobooks (“Sam”) and name-Ebook for ebooks (“Sam-Ebook”). This one is only for downloads without a profile.',
+        hint: 'Each profile’s downloads get their own category (a label in Transmission and Deluge): their name for audiobooks (“Sam”) and name-Ebook for ebooks (“Sam-Ebook”). This one is only for downloads without a profile.',
       },
-      { key: 'QB_SAVE_PATH', label: 'Save downloads to', hint: 'As qBittorrent sees it. Blank uses qBittorrent’s default.' },
+      { key: 'QB_SAVE_PATH', label: 'Save downloads to', hint: 'As the torrent client sees it. Blank uses its default.' },
       {
         key: 'QB_PATH_FROM',
-        label: 'qBittorrent’s path…',
-        hint: 'Only if qBittorrent and Lectern see the downloads under different paths.',
+        label: 'The client’s path…',
+        hint: 'Only if the torrent client and Lectern see the downloads under different paths.',
         advanced: true,
       },
       { key: 'QB_PATH_TO', label: '…is this path for Lectern', advanced: true },
@@ -142,6 +160,12 @@ onMounted(async () => {
   }
 });
 
+/** The torrent client being set up (what's picked in the form, before saving too). */
+const chosenClient = computed<ClientType>(() => (draft.TORRENT_CLIENT as ClientType) || 'qbittorrent');
+
+/** A group's fields, leaving out other torrent clients' settings. */
+const shown = (group: GroupDef) => group.fields.filter((f) => !f.client || f.client === chosenClient.value);
+
 /** The changes in one group: edited values, and secrets with something typed. */
 function changesIn(group: GroupDef): Record<string, string | null> {
   const out: Record<string, string | null> = {};
@@ -208,7 +232,7 @@ function sourceLabel(v?: SettingView): string | undefined {
     </p>
 
     <form @submit.prevent="save(group, true)">
-      <template v-for="f in group.fields" :key="f.key">
+      <template v-for="f in shown(group)" :key="f.key">
         <details v-if="f.advanced && f.key === group.fields.find((x) => x.advanced)?.key" class="advanced">
           <summary>{{ group.id === 'smtp' ? 'Encryption' : 'Different paths for downloads' }}</summary>
           <div v-for="a in group.fields.filter((x) => x.advanced)" :key="a.key" class="field">

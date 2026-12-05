@@ -43,7 +43,7 @@ async function submit(): Promise<void> {
   <section class="setup">
     <img src="/icon.svg" alt="" width="72" height="72" class="logo" />
     <h1>Welcome to Lectern</h1>
-    <p class="lead">Create your profile. As the first one, it’s the admin: you’ll connect MAM, qBittorrent and Audiobookshelf next, and add profiles for everyone else.</p>
+    <p class="lead">Create your profile. As the first one, it’s the admin: you’ll connect MAM, your torrent client and Audiobookshelf next, and add profiles for everyone else.</p>
 
     <form class="card" @submit.prevent="submit">
       <label for="code">Setup code</label>
