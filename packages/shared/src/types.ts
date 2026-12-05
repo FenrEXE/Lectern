@@ -295,6 +295,19 @@ export interface SearchResponse {
   notCached?: boolean;
 }
 
+/**
+ * What GET /api/search/not-on-mam returns: books Audible or Google know that
+ * the MAM search didn't find, so a mousetrap can be set. Never asks MAM.
+ */
+export interface NotOnMamResponse {
+  /** Each has no torrents. */
+  books: FoundBook[];
+  /** False when there was no saved MAM search to compare with (nothing shown). */
+  checked: boolean;
+  /** MAM sent its most results (100), so a book here might still be on MAM further down. */
+  partial: boolean;
+}
+
 /** Extra details for a found book, from Audible, Google Books or Open Library (never MAM). */
 export type BookDetails = Pick<
   Book,

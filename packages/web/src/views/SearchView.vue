@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import type { BookDetails, FoundBook, MediaKind, SearchResponse } from '@lectern/shared';
+import type { BookDetails, FoundBook, MediaKind, NotOnMamResponse, SearchResponse } from '@lectern/shared';
 import { api, type Owned } from '../api';
 import BookRow from '../components/BookRow.vue';
 import BookSheet from '../components/BookSheet.vue';
@@ -30,6 +30,18 @@ const loading = ref(false);
 const error = ref<string>();
 const open = ref<FoundBook>();
 const showOthers = ref(false);
+// Books Audible/Google know that MAM didn't have: open one to set a mousetrap.
+// Asked after the MAM search, and never sends MAM anything.
+const notOnMam = ref<NotOnMamResponse>();
+
+async function loadNotOnMam(query: string, k: MediaKind, signal: AbortSignal): Promise<void> {
+  try {
+    const answer = await api.notOnMam(query, k, signal);
+    if (!signal.aborted) notOnMam.value = answer;
+  } catch {
+    // Only an extra; the MAM results stand on their own.
+  }
+}
 // Books you already have, by id: marked so nobody downloads twice by accident.
 const owned = ref<Record<string, Owned>>({});
 
@@ -87,6 +99,7 @@ async function load(): Promise<void> {
   error.value = undefined;
   showOthers.value = false;
   owned.value = {};
+  notOnMam.value = undefined;
   if (q.value.trim().length < 2) return;
   const controller = (inFlight = new AbortController());
   loading.value = true;
@@ -94,6 +107,7 @@ async function load(): Promise<void> {
     result.value = await api.search(q.value, kind.value, controller.signal, cachedOnly);
     void checkOwned([...result.value.books, ...result.value.others]);
     void loadDetails(result.value.books);
+    if (result.value.status === 'ok' && !result.value.notCached) void loadNotOnMam(q.value, kind.value, controller.signal);
   } catch (err) {
     if (!controller.signal.aborted) error.value = (err as Error).message;
   } finally {
@@ -218,6 +232,25 @@ function tryInstead(text: string): void {
           </li>
         </ul>
       </template>
+
+      <section v-if="notOnMam?.books.length" class="not-on-mam">
+        <h2 class="section-title">
+          {{ notOnMam.partial ? 'Not in these results' : 'Not on MAM yet' }}
+          <span class="count">{{ notOnMam.books.length }}</span>
+        </h2>
+        <p class="muted small">
+          {{
+            notOnMam.partial
+              ? 'MAM sent its most results, so some of these may be further down. Search the exact title to be sure.'
+              : 'From Audible and Google Books. Open one and set a mousetrap: Lectern tells you when it turns up.'
+          }}
+        </p>
+        <ul class="card-list">
+          <li v-for="book in notOnMam.books" :key="book.id">
+            <BookRow :book="book" :kind="kind" missing @open="open = book" />
+          </li>
+        </ul>
+      </section>
     </template>
   </template>
 
@@ -280,4 +313,6 @@ function tryInstead(text: string): void {
 .hint { color: var(--text-muted); }
 .nothing .btn { text-decoration: none; }
 .more { margin: 10px 0; }
+.not-on-mam { margin-top: 24px; }
+.not-on-mam .section-title { margin-top: 0; }
 </style>

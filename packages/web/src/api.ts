@@ -1,6 +1,7 @@
 // The one place the web app talks to the Lectern server.
 import type {
   AuthorResponse,
+  NotOnMamResponse,
   AvailabilityResponse,
   Book,
   DetailsResponse,
@@ -184,6 +185,10 @@ export const api = {
       kind,
       book: { title: book.title, subtitle: book.subtitle, authors: book.authors, series: book.series, isbn: book.isbn },
     }),
+
+  /** Books Audible/Google know that the last MAM search for these words didn't find. Never MAM. */
+  notOnMam: (q: string, kind: MediaKind, signal?: AbortSignal) =>
+    request<NotOnMamResponse>(`/api/search/not-on-mam?${new URLSearchParams({ q, kind })}`, { signal }),
 
   /** Which of these books this profile already has (Audiobookshelf, or added with Lectern). Never MAM. */
   libraryHas: (kind: MediaKind, books: Array<Pick<Book, 'title' | 'authors' | 'asin' | 'isbn'> & { id: string }>) =>
