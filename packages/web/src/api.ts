@@ -127,6 +127,11 @@ export type NotifyFormat = 'ntfy' | 'discord' | 'json';
 export interface Delivery {
   notifyUrl: string | null;
   notifyFormat: NotifyFormat;
+  kindleEmail: string | null;
+  /** Send each new ebook to the Kindle as soon as it's filed. */
+  kindleAuto: boolean;
+  /** An admin has set up an email account to send from. */
+  kindleReady: boolean;
 }
 
 /** 'library': it's in your library. 'requested': you've added it and it's on its way. */
@@ -144,7 +149,7 @@ export const api = {
     put<Profile>('/api/me', changes),
 
   delivery: () => request<Delivery>('/api/me/delivery'),
-  saveDelivery: (changes: Partial<Delivery>) => put<Delivery>('/api/me/delivery', changes),
+  saveDelivery: (changes: Partial<Omit<Delivery, 'kindleReady'>>) => put<Delivery>('/api/me/delivery', changes),
   testNotify: () => post<{ ok: true; message: string }>('/api/me/delivery/test-notify'),
 
   status: () => request<StatusResponse>('/api/status'),
@@ -212,6 +217,7 @@ export const api = {
     }),
 
   retry: (id: number) => post<LibraryRequest>(`/api/requests/${id}/retry`),
+  sendToKindle: (id: number) => post<{ ok: true; message: string }>(`/api/requests/${id}/kindle`),
 
   // ── Mousetraps: books you're waiting for on MAM ──
   mousetraps: (everyone = false) => request<MousetrapsResponse>(`/api/mousetraps${everyone ? '?all=1' : ''}`),
@@ -246,7 +252,7 @@ export const api = {
     settings: () => request<AdminSettings>('/api/admin/settings'),
     saveSettings: (changes: { values?: Record<string, string | null>; options?: Partial<AppOptions> }) =>
       put<AdminSettings>('/api/admin/settings', changes),
-    test: (service: 'mam' | 'qbittorrent' | 'audiobookshelf' | 'google') => post<TestResult>(`/api/admin/test/${service}`),
+    test: (service: 'mam' | 'qbittorrent' | 'audiobookshelf' | 'google' | 'smtp') => post<TestResult>(`/api/admin/test/${service}`),
     absLibraries: () => request<AbsLibrary[]>('/api/admin/abs/libraries'),
     tidy: () => request<TidyRunResponse>('/api/admin/tidy'),
     tidyScan: (libraryId: string) => post<TidyRun>('/api/admin/tidy/scan', { libraryId }),

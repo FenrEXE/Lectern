@@ -45,6 +45,12 @@ const schema = z.object({
     .pipe(z.enum(['us', 'uk', 'ca', 'au', 'de', 'fr', 'it', 'es', 'in', 'jp']))
     .default('us'),
   GOOGLE_BOOKS_API_KEY: optional,
+  SMTP_HOST: optional,
+  SMTP_PORT: optional.refine((v) => v === undefined || /^\d{1,5}$/.test(v), 'must be a port number'),
+  SMTP_SECURE: optional,
+  SMTP_USER: optional,
+  SMTP_PASS: optional,
+  SMTP_FROM: optional.refine((v) => v === undefined || /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v), 'must be an email address'),
 });
 
 export interface Config {
@@ -85,6 +91,16 @@ export interface Config {
   audiobookshelf: { url?: string; apiKey?: string; libraryIds: { audiobook?: string; ebook?: string } };
   audibleRegion: string;
   googleBooksApiKey?: string;
+  /** An email account Lectern sends from (Send to Kindle). Unset host = off. */
+  smtp: {
+    host?: string;
+    port: number;
+    /** true: TLS from the start (usually port 465). false: STARTTLS (usually 587). */
+    secure: boolean;
+    user?: string;
+    pass?: string;
+    from?: string;
+  };
 }
 
 /**
@@ -133,6 +149,15 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     },
     audibleRegion: e.AUDIBLE_REGION,
     googleBooksApiKey: e.GOOGLE_BOOKS_API_KEY,
+    smtp: {
+      host: e.SMTP_HOST,
+      port: e.SMTP_PORT ? Number(e.SMTP_PORT) : 587,
+      // Unset: decide from the port, as most mail providers expect.
+      secure: e.SMTP_SECURE ? e.SMTP_SECURE === 'true' : e.SMTP_PORT === '465',
+      user: e.SMTP_USER,
+      pass: e.SMTP_PASS,
+      from: e.SMTP_FROM ?? (e.SMTP_USER?.includes('@') ? e.SMTP_USER : undefined),
+    },
   };
 }
 

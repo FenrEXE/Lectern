@@ -31,11 +31,17 @@ export const EDITABLE_SETTINGS = [
   'ABS_API_KEY',
   'GOOGLE_BOOKS_API_KEY',
   'AUDIBLE_REGION',
+  'SMTP_HOST',
+  'SMTP_PORT',
+  'SMTP_SECURE',
+  'SMTP_USER',
+  'SMTP_PASS',
+  'SMTP_FROM',
 ] as const;
 
 export type SettingKey = (typeof EDITABLE_SETTINGS)[number];
 
-export const SECRET_SETTINGS: ReadonlySet<SettingKey> = new Set(['MAM_ID', 'QB_PASS', 'QB_API_KEY', 'ABS_API_KEY', 'GOOGLE_BOOKS_API_KEY']);
+export const SECRET_SETTINGS: ReadonlySet<SettingKey> = new Set(['MAM_ID', 'QB_PASS', 'QB_API_KEY', 'ABS_API_KEY', 'GOOGLE_BOOKS_API_KEY', 'SMTP_PASS']);
 
 /** Lectern-only options that have no environment variable. */
 export interface AppOptions {
@@ -82,6 +88,7 @@ const ADDRESS_SECRETS = [
     ],
   },
   { address: 'ABS_URL', service: 'Audiobookshelf', secrets: [{ key: 'ABS_API_KEY', what: 'API key' }] },
+  { address: 'SMTP_HOST', service: 'the email server', secrets: [{ key: 'SMTP_PASS', what: 'password' }] },
 ] as const;
 
 const PREFIX = 'setting.';

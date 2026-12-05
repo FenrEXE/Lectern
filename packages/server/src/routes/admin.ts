@@ -2,7 +2,7 @@
 //
 // GET  /api/admin/settings            connection settings (secrets masked) and options
 // PUT  /api/admin/settings            { values?: {KEY: string|null}, options?: {...} }
-// POST /api/admin/test/:service       mam | qbittorrent | audiobookshelf | google
+// POST /api/admin/test/:service       mam | qbittorrent | audiobookshelf | google | smtp
 // GET  /api/admin/abs/libraries       Audiobookshelf's libraries, to pick one per profile
 // GET  /api/admin/folders?path=       folders on the server, to pick a library folder
 // GET  /api/admin/hardlink-check?dir=  will books be hardlinked into this library folder, or copied?
@@ -25,6 +25,7 @@ import { checkHardlink, type HardlinkCheck } from '../library/hardlinkCheck.js';
 import type { MamClient } from '../mam/client.js';
 import { MamError } from '../mam/parse.js';
 import { searchGoogleBooks } from '../metadata/googleBooks.js';
+import { testSmtp } from '../kindle/sender.js';
 import type { QbClient } from '../qbittorrent/client.js';
 import { SettingsError, type AppOptions, type SettingView, type Settings } from '../settings.js';
 
@@ -183,6 +184,12 @@ export function adminRoutes(app: FastifyInstance, deps: AdminDeps): void {
           const e = err as HttpError;
           const limit = e.status === 429 || (e.status === 403 && /quota|limit/i.test(e.message));
           return { ok: false, message: limit ? 'Google Books says the daily limit is used up.' : e.message };
+        }
+      case 'smtp':
+        try {
+          return { ok: true, message: await testSmtp(config.smtp) };
+        } catch (err) {
+          return { ok: false, message: (err as Error).message };
         }
       default:
         return reply.code(404).send({ error: 'Unknown service.' });

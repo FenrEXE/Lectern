@@ -7,7 +7,7 @@ import { api, type SettingView, type TestResult } from '../../api';
 // here wins. Secrets are never shown again once saved, only their last few
 // characters, and are replaced by typing a new one.
 
-type Service = 'mam' | 'qbittorrent' | 'audiobookshelf' | 'google';
+type Service = 'mam' | 'qbittorrent' | 'audiobookshelf' | 'google' | 'smtp';
 
 interface FieldDef {
   key: string;
@@ -92,6 +92,28 @@ const groups: GroupDef[] = [
     fields: [
       { key: 'GOOGLE_BOOKS_API_KEY', label: 'Google Books API key', hint: 'Free from Google Cloud. Without one, Google’s shared limit often runs out.' },
       { key: 'AUDIBLE_REGION', label: 'Audible store', options: REGIONS },
+    ],
+  },
+  {
+    id: 'smtp',
+    title: 'Email (Send to Kindle)',
+    lead: 'An email account Lectern sends ebooks from. Each person adds their Kindle’s address in Settings → You, and adds the “from” address below to Amazon’s approved senders.',
+    fields: [
+      { key: 'SMTP_HOST', label: 'Email server', placeholder: 'smtp.gmail.com', hint: 'Changing it? Type the password again too.' },
+      { key: 'SMTP_PORT', label: 'Port', placeholder: '587', hint: '587 for most providers; 465 if yours says “SSL”.' },
+      { key: 'SMTP_USER', label: 'Username', hint: 'Usually the full email address.' },
+      { key: 'SMTP_PASS', label: 'Password', hint: 'For Gmail and Outlook, make an app password rather than using your real one.' },
+      { key: 'SMTP_FROM', label: 'Send from', placeholder: 'you@example.com', hint: 'Blank uses the username.' },
+      {
+        key: 'SMTP_SECURE',
+        label: 'Encryption',
+        options: [
+          { value: '', label: 'Decide from the port' },
+          { value: 'true', label: 'TLS from the start (465)' },
+          { value: 'false', label: 'STARTTLS (587)' },
+        ],
+        advanced: true,
+      },
     ],
   },
 ];
@@ -188,10 +210,13 @@ function sourceLabel(v?: SettingView): string | undefined {
     <form @submit.prevent="save(group, true)">
       <template v-for="f in group.fields" :key="f.key">
         <details v-if="f.advanced && f.key === group.fields.find((x) => x.advanced)?.key" class="advanced">
-          <summary>Different paths for downloads</summary>
+          <summary>{{ group.id === 'smtp' ? 'Encryption' : 'Different paths for downloads' }}</summary>
           <div v-for="a in group.fields.filter((x) => x.advanced)" :key="a.key" class="field">
             <label :for="a.key">{{ a.label }}</label>
-            <input :id="a.key" v-model="draft[a.key]" class="input" autocomplete="off" />
+            <select v-if="a.options" :id="a.key" v-model="draft[a.key]" class="input">
+              <option v-for="o in a.options" :key="o.value" :value="o.value">{{ o.label }}</option>
+            </select>
+            <input v-else :id="a.key" v-model="draft[a.key]" class="input" autocomplete="off" />
             <p v-if="a.hint" class="field-hint">{{ a.hint }}</p>
           </div>
         </details>

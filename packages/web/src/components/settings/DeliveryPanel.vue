@@ -27,7 +27,9 @@ const FORMATS: Array<{ value: NotifyFormat; label: string; placeholder: string; 
 ];
 
 const loaded = ref<Delivery>();
-const form = reactive({ notifyUrl: '', notifyFormat: 'ntfy' as NotifyFormat });
+const form = reactive({ notifyUrl: '', notifyFormat: 'ntfy' as NotifyFormat, kindleEmail: '', kindleAuto: false });
+const kindleBusy = ref(false);
+const kindleResult = ref<{ ok: boolean; message: string }>();
 const busy = ref(false);
 const result = ref<{ ok: boolean; message: string }>();
 
@@ -35,6 +37,21 @@ function absorb(d: Delivery): void {
   loaded.value = d;
   form.notifyUrl = d.notifyUrl ?? '';
   form.notifyFormat = d.notifyFormat;
+  form.kindleEmail = d.kindleEmail ?? '';
+  form.kindleAuto = d.kindleAuto;
+}
+
+async function saveKindle(): Promise<void> {
+  kindleBusy.value = true;
+  kindleResult.value = undefined;
+  try {
+    absorb(await api.saveDelivery({ kindleEmail: form.kindleEmail.trim() || null, kindleAuto: form.kindleAuto }));
+    kindleResult.value = { ok: true, message: 'Saved.' };
+  } catch (err) {
+    kindleResult.value = { ok: false, message: (err as Error).message };
+  } finally {
+    kindleBusy.value = false;
+  }
 }
 
 onMounted(async () => {
@@ -115,4 +132,56 @@ const test = () =>
       <p v-if="result" :class="result.ok ? 'msg-ok' : 'msg-error'" role="status">{{ result.message }}</p>
     </form>
   </section>
+
+  <section class="panel">
+    <h3>Send to Kindle</h3>
+    <p class="panel-lead">
+      Ebooks can be emailed straight to your Kindle. Find your Kindle’s address on Amazon under Manage Your Content and Devices →
+      Preferences → Personal Document Settings, and add Lectern’s sending address to the approved list there.
+    </p>
+    <p v-if="loaded && !loaded.kindleReady" class="msg-error">An admin needs to set up email first (Settings → Connections → Email).</p>
+    <form @submit.prevent="saveKindle">
+      <div class="field">
+        <label for="kindle-email">Your Kindle’s email address</label>
+        <input
+          id="kindle-email"
+          v-model="form.kindleEmail"
+          class="input"
+          type="email"
+          inputmode="email"
+          autocomplete="off"
+          autocapitalize="off"
+          spellcheck="false"
+          placeholder="name_123@kindle.com"
+        />
+      </div>
+      <label class="check">
+        <input v-model="form.kindleAuto" type="checkbox" />
+        <span>Send each new ebook to my Kindle as soon as it’s in my library</span>
+      </label>
+      <div class="btn-row">
+        <button type="submit" class="btn btn--primary" :disabled="kindleBusy">Save</button>
+      </div>
+      <p v-if="kindleResult" :class="kindleResult.ok ? 'msg-ok' : 'msg-error'" role="status">{{ kindleResult.message }}</p>
+    </form>
+  </section>
 </template>
+
+<style scoped>
+.check {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin: 4px 0 12px;
+  font-size: 15px;
+  line-height: 1.4;
+  cursor: pointer;
+}
+
+.check input {
+  width: 20px;
+  height: 20px;
+  margin: 1px 0 0;
+  accent-color: var(--accent);
+}
+</style>

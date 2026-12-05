@@ -2,11 +2,13 @@
 // POST /api/requests            add a book: { kind, book, torrent: { id, title, sizeBytes?, freeleech? }, force? }
 //                               409 { code: 'account-check' } when the MAM account check says no; force adds anyway
 // POST /api/requests/:id/retry  try a failed one again
+// POST /api/requests/:id/kindle email a finished ebook to its owner's Kindle
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import type { LibraryRequest } from '@lectern/shared';
 import { isAllowedCover } from '../coverFetch.js';
 import { RequestError, type RequestService } from '../requests/service.js';
+import { KindleError, type KindleSender } from '../kindle/sender.js';
 
 const series = z.object({ name: z.string().min(1).max(300), number: z.string().max(20).optional() });
 const createBody = z.object({
@@ -38,7 +40,7 @@ const createBody = z.object({
   }),
 });
 
-export function requestRoutes(app: FastifyInstance, requests: RequestService): void {
+export function requestRoutes(app: FastifyInstance, requests: RequestService, kindle: KindleSender): void {
   app.get<{ Querystring: { all?: string } }>('/api/requests', async (req): Promise<LibraryRequest[]> => {
     const everyone = req.query.all === '1' && req.user!.role === 'admin';
     return requests.list(everyone ? undefined : req.user!.id);
@@ -75,6 +77,21 @@ export function requestRoutes(app: FastifyInstance, requests: RequestService): v
       return requests.retry(existing.id);
     } catch (err) {
       if (err instanceof RequestError) return reply.code(err.statusCode).send({ error: err.message });
+      throw err;
+    }
+  });
+
+  app.post<{ Params: { id: string } }>('/api/requests/:id/kindle', async (req, reply) => {
+    const existing = requests.get(Number(req.params.id));
+    // Only the person who asked (or an admin) can send it.
+    if (!existing || (existing.userId !== req.user!.id && req.user!.role !== 'admin')) {
+      return reply.code(404).send({ error: 'No such request.' });
+    }
+    try {
+      const file = await kindle.send(existing.id);
+      return { ok: true, message: `Sent ${file}. It should be on the Kindle in a few minutes.` };
+    } catch (err) {
+      if (err instanceof KindleError) return reply.code(400).send({ error: err.message });
       throw err;
     }
   });

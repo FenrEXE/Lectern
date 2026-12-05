@@ -12,6 +12,21 @@ import { isAdmin } from '../session';
 const items = ref<LibraryRequest[]>();
 const error = ref<string>();
 const retrying = ref<number>();
+const sending = ref<number>();
+const kindleNotes = ref<Record<number, { ok: boolean; text: string }>>({});
+
+async function sendToKindle(id: number): Promise<void> {
+  sending.value = id;
+  try {
+    kindleNotes.value[id] = { ok: true, text: (await api.sendToKindle(id)).message };
+    clearTimeout(timer);
+    await load();
+  } catch (err) {
+    kindleNotes.value[id] = { ok: false, text: (err as Error).message };
+  } finally {
+    sending.value = undefined;
+  }
+}
 // Admins can switch between their own downloads and everyone's.
 const everyone = ref(false);
 let timer: ReturnType<typeof setTimeout> | undefined;
@@ -115,6 +130,16 @@ onBeforeUnmount(() => clearTimeout(timer));
         >
           {{ retrying === r.id ? 'Retrying…' : 'Try again' }}
         </button>
+        <button
+          v-if="r.status === 'done' && r.kind === 'ebook'"
+          type="button"
+          class="retry"
+          :disabled="sending === r.id"
+          @click="sendToKindle(r.id)"
+        >
+          {{ sending === r.id ? 'Sending…' : r.kindleSentAt ? 'Send to Kindle again' : 'Send to Kindle' }}
+        </button>
+        <span v-if="kindleNotes[r.id]" :class="kindleNotes[r.id]!.ok ? 'msg-ok' : 'msg-error'" role="status">{{ kindleNotes[r.id]!.text }}</span>
       </div>
     </li>
   </ul>

@@ -36,6 +36,7 @@ interface Row {
   eta_seconds: number | null;
   message: string | null;
   library_path: string | null;
+  kindle_sent_at?: string | null;
   user_id: number | null;
   user_name?: string | null;
   created_at: string;
@@ -53,6 +54,7 @@ const toRequest = (r: Row): LibraryRequest => ({
   etaSeconds: r.eta_seconds ?? undefined,
   message: r.message ?? undefined,
   libraryPath: r.library_path ?? undefined,
+  kindleSentAt: r.kindle_sent_at ?? undefined,
   userId: r.user_id ?? undefined,
   userName: r.user_name ?? undefined,
   createdAt: r.created_at,
@@ -101,8 +103,8 @@ export function qbTags(kind: MediaKind, torrentId: string): string[] {
 export class RequestService {
   private timer?: NodeJS.Timeout;
   private watching = false;
-  /** Called after a book is filed, with its Audiobookshelf library (if any). */
-  onDone?: (absLibraryId: string | undefined) => void;
+  /** Called after a book is filed, with the request and its Audiobookshelf library (if any). */
+  onDone?: (requestId: number, absLibraryId: string | undefined) => void;
   private readonly sleep: (ms: number) => Promise<void>;
 
   constructor(private readonly o: RequestServiceOptions) {
@@ -356,7 +358,7 @@ export class RequestService {
       }
 
       this.update(id, { status: 'done', library_path: result.folder, message });
-      this.onDone?.(libraryId);
+      this.onDone?.(id, libraryId);
       this.o.log?.info({ id, folder: result.folder, linked: result.linked, copied: result.copied }, 'Imported');
     } catch (err) {
       this.fail(id, err);

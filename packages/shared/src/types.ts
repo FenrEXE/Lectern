@@ -161,6 +161,8 @@ export interface LibraryRequest {
   message?: string;
   /** Where the book was filed, relative to the library folder. */
   libraryPath?: string;
+  /** When the ebook was emailed to the owner's Kindle. */
+  kindleSentAt?: string;
   /** Who asked for it. */
   userId?: number;
   userName?: string;

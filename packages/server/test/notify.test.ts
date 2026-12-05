@@ -58,7 +58,7 @@ describe('notifications', () => {
     const bad = await asAdmin({ method: 'PUT', url: '/api/me/delivery', payload: { notifyUrl: 'https://ntfy.example/' } });
     expect(bad.statusCode).toBe(400);
     const saved = await asAdmin({ method: 'PUT', url: '/api/me/delivery', payload: { notifyUrl: 'https://ntfy.example/lectern-x', notifyFormat: 'ntfy' } });
-    expect(saved.json()).toEqual({ notifyUrl: 'https://ntfy.example/lectern-x', notifyFormat: 'ntfy' });
+    expect(saved.json()).toMatchObject({ notifyUrl: 'https://ntfy.example/lectern-x', notifyFormat: 'ntfy' });
 
     const test = await asAdmin({ method: 'POST', url: '/api/me/delivery/test-notify' });
     expect(test.statusCode).toBe(200);

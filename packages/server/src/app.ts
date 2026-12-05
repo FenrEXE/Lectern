@@ -33,6 +33,7 @@ import { OwnedBooks } from './library/owned.js';
 import { libraryRoutes } from './routes/library.js';
 import { Notifier } from './notify/notifier.js';
 import { deliveryRoutes } from './routes/delivery.js';
+import { KindleSender, type Mailer } from './kindle/sender.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
@@ -59,6 +60,8 @@ export interface AppOptions {
   mousetraps?: { now?: () => number; random?: () => number };
   /** Tidy up options, for tests (no pauses). */
   tidy?: { sleep?: (ms: number) => Promise<void> };
+  /** Replaceable email sender, for tests. */
+  mailer?: () => Mailer;
 }
 
 declare module 'fastify' {
@@ -92,7 +95,14 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
   const mamStats = new MamStatsService({ db: opts.db, mam, log: app.log });
   const notifier = new Notifier({ db: opts.db, fetch: fetchFn, log: app.log });
   const notify = (userId: number | null, note: Parameters<Notifier['send']>[1]) => void notifier.send(userId, note);
-  deliveryRoutes(app, { db: opts.db, notifier });
+  const kindle = new KindleSender({
+    db: opts.db,
+    config,
+    ebookDir: (userId) => (userId != null ? users.get(userId)?.libraries.ebook.dir : config().libraries.ebook),
+    mailer: opts.mailer,
+    log: app.log,
+  });
+  deliveryRoutes(app, { db: opts.db, notifier, kindle });
   const requests = new RequestService({
     db: opts.db,
     config,
@@ -112,11 +122,15 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
   searchRoutes(app, { db: opts.db, config, fetch: fetchFn, mam });
   browseRoutes(app, { db: opts.db, config, fetch: fetchFn });
   coverRoutes(app, { dataDir: config().dataDir, fetch: fetchFn });
-  requestRoutes(app, requests);
+  requestRoutes(app, requests, kindle);
   const owned = new OwnedBooks({ db: opts.db, abs, users });
   libraryRoutes(app, owned);
   // A filed book shows up in Audiobookshelf after its scan: re-read that library next time.
-  requests.onDone = (libraryId) => owned.forget(libraryId);
+  // New ebooks go to the owner's Kindle, if they asked for that.
+  requests.onDone = (requestId, libraryId) => {
+    owned.forget(libraryId);
+    void kindle.autoSend(requestId);
+  };
   const tidy = new TidyService({ db: opts.db, abs, fetch: fetchFn, config, log: app.log, ...opts.tidy });
   tidy.markInterrupted();
   tidyRoutes(app, tidy);
