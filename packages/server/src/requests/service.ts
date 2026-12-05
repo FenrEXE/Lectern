@@ -8,7 +8,7 @@
 //
 // Everything is saved in the database, so a restart picks up where it left off.
 import path from 'node:path';
-import type { Book, LibraryRequest, MediaKind, Profile, ProfileLibrary, RequestStatus } from '@lectern/shared';
+import type { Book, LibraryRequest, MamStats, MediaKind, Profile, ProfileLibrary, RequestStatus } from '@lectern/shared';
 import type { AbsClient } from '../audiobookshelf/client.js';
 import type { UserStore } from '../auth/users.js';
 import { readConfig, type ConfigSource } from '../config.js';
@@ -17,7 +17,9 @@ import type { FetchFn } from '../http.js';
 import { chooseFiles, importBook } from '../library/importer.js';
 import type { MamClient } from '../mam/client.js';
 import { MamError } from '../mam/parse.js';
-import { hasError, isFinished, QbError, type QbClient } from '../qbittorrent/client.js';
+import { TorrentClientError, type TorrentClient } from '../torrent/client.js';
+import type { Note } from '../notify/notifier.js';
+import { checkAccount, pendingSince, type AccountCheckInput, type AccountProblem } from './accountCheck.js';
 import { torrentInfoHash, TorrentFileError } from '../torrent/torrentFile.js';
 
 const WATCH_EVERY_MS = 10_000;
@@ -34,6 +36,7 @@ interface Row {
   eta_seconds: number | null;
   message: string | null;
   library_path: string | null;
+  kindle_sent_at?: string | null;
   user_id: number | null;
   user_name?: string | null;
   created_at: string;
@@ -51,6 +54,7 @@ const toRequest = (r: Row): LibraryRequest => ({
   etaSeconds: r.eta_seconds ?? undefined,
   message: r.message ?? undefined,
   libraryPath: r.library_path ?? undefined,
+  kindleSentAt: r.kindle_sent_at ?? undefined,
   userId: r.user_id ?? undefined,
   userName: r.user_name ?? undefined,
   createdAt: r.created_at,
@@ -62,6 +66,8 @@ export class RequestError extends Error {
   constructor(
     message: string,
     readonly statusCode = 400,
+    /** 'account-check': the MAM account check said no; the person may add anyway. */
+    readonly code?: 'account-check',
   ) {
     super(message);
   }
@@ -74,8 +80,13 @@ export interface RequestServiceOptions {
   users?: UserStore;
   fetch: FetchFn;
   mam: MamClient;
-  qb: QbClient;
+  /** The torrent client chosen in Settings (qBittorrent, Transmission or Deluge). */
+  client: TorrentClient;
   abs: AbsClient;
+  /** The MAM account's last saved numbers (never asks MAM). */
+  stats?: () => MamStats | null;
+  /** Push a notification to a profile (done or failed). */
+  notify?: (userId: number | null, note: Note) => void;
   log?: { info: (obj: object, msg: string) => void; warn: (obj: object, msg: string) => void };
   /** For tests: replaceable sleep. */
   sleep?: (ms: number) => Promise<void>;
@@ -93,6 +104,8 @@ export function qbTags(kind: MediaKind, torrentId: string): string[] {
 export class RequestService {
   private timer?: NodeJS.Timeout;
   private watching = false;
+  /** Called after a book is filed, with the request and its Audiobookshelf library (if any). */
+  onDone?: (requestId: number, absLibraryId: string | undefined) => void;
   private readonly sleep: (ms: number) => Promise<void>;
 
   constructor(private readonly o: RequestServiceOptions) {
@@ -128,9 +141,14 @@ export class RequestService {
     return kind === 'ebook' ? `${base}-Ebook` : base;
   }
 
+  /** The chosen torrent client has an address. */
+  clientConfigured(): boolean {
+    return this.o.client.isConfigured();
+  }
+
   /** Whether "Add to Library" is set up for this kind of book (for this profile). */
   canAdd(kind: MediaKind, user?: Profile | null): boolean {
-    return this.o.mam.isConfigured() && this.o.qb.isConfigured() && !!this.libraryFor(user?.id, kind).dir;
+    return this.o.mam.isConfigured() && this.o.client.isConfigured() && !!this.libraryFor(user?.id, kind).dir;
   }
 
   /** The newest requests: one profile's, or everyone's (for an admin). */
@@ -151,6 +169,19 @@ export class RequestService {
     return row && toRequest(row);
   }
 
+  /**
+   * Reasons the MAM account shouldn't download this torrent right now (see
+   * accountCheck.ts). Uses saved numbers only, so it never asks MAM.
+   */
+  accountProblems(
+    torrent: { sizeBytes?: number; freeleech?: boolean },
+    rules: Pick<AccountCheckInput, 'unsatReserve' | 'minRatio' | 'requireStats'> = {},
+  ): AccountProblem[] {
+    const stats = this.o.stats?.() ?? null;
+    const pending = stats ? pendingSince(this.o.db, stats.checkedAt) : { count: 0, bytes: 0 };
+    return checkAccount({ stats, pending, torrent, ...rules });
+  }
+
   /** Start an "Add to Library". Returns straight away; the work continues in the background. */
   async create(input: {
     kind: MediaKind;
@@ -158,13 +189,17 @@ export class RequestService {
     torrentId: string;
     torrentTitle: string;
     userId?: number;
+    sizeBytes?: number;
+    freeleech?: boolean;
+    /** Skip the account check: the person read the warning and chose "Add anyway". */
+    force?: boolean;
   }): Promise<LibraryRequest> {
     if (!this.libraryFor(input.userId, input.kind).dir) {
       throw new RequestError(
         `Your profile doesn’t have ${input.kind === 'ebook' ? 'an ebook' : 'an audiobook'} library folder yet. An admin can set one in Settings.`,
       );
     }
-    if (!this.o.qb.isConfigured()) throw new RequestError('qBittorrent isn’t set up yet.');
+    if (!this.o.client.isConfigured()) throw new RequestError(`${this.o.client.label} isn’t set up yet.`);
     if (!this.o.mam.isConfigured()) throw new RequestError('MAM isn’t set up yet.');
 
     // The same torrent already requested by this profile (and not failed) → show that one.
@@ -175,13 +210,28 @@ export class RequestService {
       .get(input.torrentId, input.userId ?? null) as Row | undefined;
     if (existing) return this.get(existing.id)!;
 
+    if (!input.force) {
+      const problems = this.accountProblems(input);
+      if (problems.length) throw new RequestError(problems.map((p) => p.message).join(' '), 409, 'account-check');
+    }
+
     const now = new Date().toISOString();
     const { lastInsertRowid } = this.o.db
       .prepare(
-        `INSERT INTO requests (kind, status, book_json, torrent_id, torrent_title, user_id, created_at, updated_at)
-         VALUES (?, 'sending', ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO requests (kind, status, book_json, torrent_id, torrent_title, user_id, size_bytes, freeleech, created_at, updated_at)
+         VALUES (?, 'sending', ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
-      .run(input.kind, JSON.stringify(input.book), input.torrentId, input.torrentTitle, input.userId ?? null, now, now);
+      .run(
+        input.kind,
+        JSON.stringify(input.book),
+        input.torrentId,
+        input.torrentTitle,
+        input.userId ?? null,
+        input.sizeBytes ?? null,
+        input.freeleech ? 1 : 0,
+        now,
+        now,
+      );
     const id = Number(lastInsertRowid);
     void this.send(id);
     return this.get(id)!;
@@ -232,20 +282,19 @@ export class RequestService {
       const hash = torrentInfoHash(file);
       const { savePath } = this.config.qbittorrent;
       const category = this.categoryFor(req.userId, req.kind);
-      await this.o.qb.ensureCategory(category, savePath);
-      await this.o.qb.addTorrent(file, { category, savePath, tags: qbTags(req.kind, req.torrentId).join(',') });
+      await this.o.client.add(file, { category, savePath, tags: qbTags(req.kind, req.torrentId) });
 
-      // Don't trust qBittorrent's reply text; check the torrent is really there.
-      let found = await this.o.qb.torrent(hash);
+      // Don't trust the client's reply text; check the torrent is really there.
+      let found = await this.o.client.status(hash);
       for (let i = 0; !found && i < 4; i++) {
         await this.sleep(1_000);
-        found = await this.o.qb.torrent(hash);
+        found = await this.o.client.status(hash);
       }
-      if (!found) throw new RequestError('qBittorrent didn’t take the torrent. Check its log.');
+      if (!found) throw new RequestError(`${this.o.client.label} didn’t take the torrent. Check its log.`);
 
       this.o.db.prepare('UPDATE requests SET info_hash = ? WHERE id = ?').run(hash, id);
       this.update(id, { status: 'downloading', progress: found.progress, message: null });
-      this.o.log?.info({ id, hash }, 'Sent to qBittorrent');
+      this.o.log?.info({ id, hash, client: this.o.client.label }, 'Sent to the torrent client');
       void this.watch();
     } catch (err) {
       this.fail(id, err);
@@ -260,18 +309,17 @@ export class RequestService {
       const rows = this.o.db.prepare("SELECT * FROM requests WHERE status = 'downloading'").all() as Row[];
       for (const row of rows) {
         try {
-          const t = await this.o.qb.torrent(row.info_hash ?? '');
+          const t = await this.o.client.status(row.info_hash ?? '');
           if (!t) {
-            this.update(row.id, { status: 'failed', message: 'The torrent isn’t in qBittorrent any more.' });
+            this.update(row.id, { status: 'failed', message: `The torrent isn’t in ${this.o.client.label} any more.` });
             continue;
           }
-          if (hasError(t)) {
-            this.update(row.id, { status: 'failed', message: `qBittorrent reports a problem (${t.state}).` });
+          if (t.error) {
+            this.update(row.id, { status: 'failed', message: `${this.o.client.label} reports a problem (${t.state}).` });
             continue;
           }
-          const eta = t.eta > 0 && t.eta < 8_640_000 ? t.eta : null;
-          this.update(row.id, { progress: Math.min(1, t.progress), eta_seconds: eta });
-          if (isFinished(t)) await this.importFinished(row.id, t.save_path);
+          this.update(row.id, { progress: t.progress, eta_seconds: t.etaSeconds ?? null });
+          if (t.finished) await this.importFinished(row.id, t.savePath);
         } catch (err) {
           // qBittorrent unreachable etc.: leave it downloading and try again next time.
           this.o.log?.warn({ id: row.id, err: String(err) }, 'Couldn’t check download');
@@ -292,7 +340,7 @@ export class RequestService {
       if (!library) throw new RequestError('This profile has no library folder for this kind of book.');
 
       const saveDir = this.localPath(qbSavePath);
-      const names = (await this.o.qb.files(row.info_hash!)).map((f) => f.name);
+      const names = await this.o.client.fileNames(row.info_hash!);
       const files = chooseFiles(req.kind, saveDir, names);
       if (files.length === 0) {
         throw new RequestError(`The download has no ${req.kind === 'ebook' ? 'ebook' : 'audio'} files Lectern recognises.`);
@@ -314,6 +362,7 @@ export class RequestService {
       }
 
       this.update(id, { status: 'done', library_path: result.folder, message });
+      this.onDone?.(id, libraryId);
       this.o.log?.info({ id, folder: result.folder, linked: result.linked, copied: result.copied }, 'Imported');
     } catch (err) {
       this.fail(id, err);
@@ -338,7 +387,7 @@ export class RequestService {
   }
 
   private fail(id: number, err: unknown): void {
-    const known = err instanceof RequestError || err instanceof MamError || err instanceof QbError || err instanceof TorrentFileError;
+    const known = err instanceof RequestError || err instanceof MamError || err instanceof TorrentClientError || err instanceof TorrentFileError;
     const fsCode = (err as NodeJS.ErrnoException).code;
     const message = known
       ? (err as Error).message
@@ -359,5 +408,20 @@ export class RequestService {
     this.o.db
       .prepare(`UPDATE requests SET ${sets} WHERE id = @id`)
       .run({ ...changes, id, updated_at: new Date().toISOString() });
+    if (changes.status === 'done' || changes.status === 'failed') this.tellOwner(id);
+  }
+
+  /** A request finished (or failed): tell the person who asked, if they want notifications. */
+  private tellOwner(id: number): void {
+    if (!this.o.notify) return;
+    const req = this.get(id);
+    if (!req) return;
+    const what = req.kind === 'ebook' ? 'Ebook' : 'Audiobook';
+    this.o.notify(
+      req.userId ?? null,
+      req.status === 'done'
+        ? { event: 'download-done', title: `${req.book.title} is ready`, message: req.message ?? `${what} filed in your library.` }
+        : { event: 'download-failed', title: `${req.book.title} didn’t finish`, message: req.message ?? 'Something went wrong. Open Downloads to retry.' },
+    );
   }
 }

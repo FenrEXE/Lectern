@@ -194,7 +194,7 @@ describe('Add to Library, start to finish', () => {
       config,
       fetch: fetchFn,
       mam,
-      qb: new QbClient(config.qbittorrent, fetchFn),
+      client: new QbClient(config.qbittorrent, fetchFn),
       abs: new AbsClient(config.audiobookshelf, fetchFn),
       sleep: async () => {},
     });
@@ -265,7 +265,7 @@ describe('Add to Library, start to finish', () => {
       fetch: fetchFn,
       users,
       mam: new MamClient({ db, config, fetch: fetchFn, sleep: async () => {}, interfaceNames: () => ['wg0'] }),
-      qb: new QbClient(config.qbittorrent, fetchFn),
+      client: new QbClient(config.qbittorrent, fetchFn),
       abs: new AbsClient(config.audiobookshelf, fetchFn),
       sleep: async () => {},
     });

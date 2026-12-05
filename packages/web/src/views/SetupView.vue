@@ -43,7 +43,7 @@ async function submit(): Promise<void> {
   <section class="setup">
     <img src="/icon.svg" alt="" width="72" height="72" class="logo" />
     <h1>Welcome to Lectern</h1>
-    <p class="lead">Create your profile. As the first one, it’s the admin: you’ll connect MAM, qBittorrent and Audiobookshelf next, and add profiles for everyone else.</p>
+    <p class="lead">Create your profile. As the first one, it’s the admin: you’ll connect MAM, your torrent client and Audiobookshelf next, and add profiles for everyone else.</p>
 
     <form class="card" @submit.prevent="submit">
       <label for="code">Setup code</label>
@@ -153,7 +153,7 @@ input {
 
 .error {
   margin: 4px 0 0;
-  color: #b3412f;
+  color: var(--danger);
 }
 
 .primary {
@@ -172,6 +172,6 @@ input {
 .primary:disabled { opacity: 0.6; }
 
 @media (prefers-color-scheme: dark) {
-  .error { color: #e08a7a; }
+  .error { color: var(--danger); }
 }
 </style>

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Mousetrap, MousetrapsResponse, Profile } from '@lectern/shared';
-import { CHECK_EVERY_MS, TRAP_DAILY_LIMIT } from '../src/mousetrap/service.js';
+import { AUTO_RETRY_MS, CHECK_EVERY_MS, TRAP_DAILY_LIMIT } from '../src/mousetrap/service.js';
+import { setSetting, type Db } from '../src/db.js';
 import { json } from './fixtures.js';
 import { cookieFrom, testApp, tmpDir } from './helpers.js';
 
@@ -20,6 +21,12 @@ const onMam = {
     },
   ],
 };
+
+/** Save MAM account numbers, as the hourly check would. */
+function saveStats(db: Db, now: number, unsat = { count: 10, limit: 50 }, ratio = 3) {
+  const GiB = 1024 ** 3;
+  setSetting(db, 'mam.stats', JSON.stringify({ ratio, uploadedBytes: ratio * 10 * GiB, downloadedBytes: 10 * GiB, unsat, checkedAt: now }));
+}
 
 /** An app whose MAM answers with `answer()` and a clock we control. */
 async function setup(env: Record<string, string> = {}) {
@@ -47,7 +54,14 @@ async function setup(env: Record<string, string> = {}) {
     setAnswer: (a: unknown) => (answer = a),
     advance: (ms: number) => (now += ms),
     mamCalls: () => mamCalls,
+    now: () => now,
   };
+}
+
+/** Give the admin profile an audiobook library folder. */
+async function giveLibrary(asAdmin: (o: object) => Promise<{ json: () => unknown }>) {
+  const me = ((await asAdmin({ url: '/api/auth/me' })).json() as { me: Profile }).me;
+  await asAdmin({ method: 'PUT', url: `/api/admin/users/${me.id}`, payload: { libraries: { audiobook: { dir: tmpDir('lib') } } } });
 }
 
 describe('mousetraps', () => {
@@ -79,8 +93,9 @@ describe('mousetraps', () => {
 
   it('adds automatically in auto mode, and says why when it can’t', async () => {
     const lib = tmpDir('lib');
-    const { app, asAdmin, advance, setAnswer } = await setup({ QB_URL: 'http://qb:8080' });
+    const { app, db, asAdmin, advance, setAnswer, now } = await setup({ QB_URL: 'http://qb:8080' });
     setAnswer(onMam);
+    saveStats(db, now());
     const trap = (await asAdmin({ method: 'POST', url: '/api/mousetraps', payload: { kind: 'audiobook', book, mode: 'auto' } })).json<Mousetrap>();
 
     // No library folder yet: found, with the reason, waiting for the owner.
@@ -94,6 +109,59 @@ describe('mousetraps', () => {
     await asAdmin({ method: 'PUT', url: `/api/admin/users/${me.id}`, payload: { libraries: { audiobook: { dir: lib } } } });
     const added = (await asAdmin({ method: 'POST', url: `/api/mousetraps/${trap.id}/add` })).json<Mousetrap>();
     expect(added).toMatchObject({ status: 'added', requestId: expect.any(Number) });
+    await app.close();
+  });
+
+  it('auto mode keeps unsatisfied slots free and waits, then adds once there’s room', async () => {
+    const { app, db, asAdmin, advance, setAnswer, now, mamCalls } = await setup({ QB_URL: 'http://qb:8080' });
+    await giveLibrary(asAdmin);
+    setAnswer(onMam);
+    saveStats(db, now(), { count: 46, limit: 50 }); // 4 free, but 5 are kept for adding by hand
+    await asAdmin({ method: 'POST', url: '/api/mousetraps', payload: { kind: 'audiobook', book, mode: 'auto' } });
+
+    advance(CHECK_EVERY_MS + 60_000);
+    await app.mousetraps.tick();
+    let list = (await asAdmin({ url: '/api/mousetraps' })).json<MousetrapsResponse>();
+    expect(list.traps[0]).toMatchObject({ status: 'found', message: expect.stringMatching(/Waiting to add it: .*kept free/) });
+    const searches = mamCalls();
+
+    // An hour later, still full: no new MAM search, still waiting.
+    advance(AUTO_RETRY_MS);
+    await app.mousetraps.tick();
+    expect(mamCalls()).toBe(searches);
+
+    // Room again: added on the next round.
+    saveStats(db, now(), { count: 20, limit: 50 });
+    advance(AUTO_RETRY_MS);
+    await app.mousetraps.tick();
+    list = (await asAdmin({ url: '/api/mousetraps' })).json<MousetrapsResponse>();
+    expect(list.traps[0]).toMatchObject({ status: 'added', requestId: expect.any(Number) });
+    await app.close();
+  });
+
+  it('auto mode never re-downloads a torrent you’ve snatched, and stops at the daily cap', async () => {
+    const { app, db, asAdmin, advance, setAnswer, now } = await setup({ QB_URL: 'http://qb:8080' });
+    await giveLibrary(asAdmin);
+    saveStats(db, now());
+    setAnswer({ data: [{ ...onMam.data[0], my_snatched: '1' }] });
+    await asAdmin({ method: 'POST', url: '/api/mousetraps', payload: { kind: 'audiobook', book, mode: 'auto' } });
+    advance(CHECK_EVERY_MS + 60_000);
+    await app.mousetraps.tick();
+    let list = (await asAdmin({ url: '/api/mousetraps' })).json<MousetrapsResponse>();
+    expect(list.traps[0]).toMatchObject({ status: 'found', message: expect.stringMatching(/downloaded this torrent before/) });
+
+    // The cap: set it to 0 for today.
+    await asAdmin({ method: 'PUT', url: '/api/admin/settings', payload: { options: { trapDailyAutoAdds: 0 } } });
+    setAnswer(onMam);
+    const other = { title: 'The Well of Ascension', authors: ['Brandon Sanderson'] };
+    setAnswer({ data: [{ ...onMam.data[0], id: '1002', title: 'The Well of Ascension' }] });
+    await asAdmin({ method: 'POST', url: '/api/mousetraps', payload: { kind: 'audiobook', book: other, mode: 'auto' } });
+    advance(CHECK_EVERY_MS + 60_000);
+    saveStats(db, now());
+    await app.mousetraps.tick();
+    list = (await asAdmin({ url: '/api/mousetraps' })).json<MousetrapsResponse>();
+    const well = list.traps.find((t) => t.book.title === 'The Well of Ascension');
+    expect(well).toMatchObject({ status: 'found', message: expect.stringMatching(/automatic adds are used up/) });
     await app.close();
   });
 

@@ -170,7 +170,7 @@ watch(
   line-height: 18px;
   text-align: center;
   color: var(--accent-text);
-  background: #b3412f;
+  background: var(--danger);
   border-radius: 999px;
 }
 

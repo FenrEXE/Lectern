@@ -101,6 +101,8 @@ export interface MamTorrent {
   formats: string[];
   /** Ready to show, e.g. "622.9 MiB". */
   size?: string;
+  /** The same size in bytes, when known. */
+  sizeBytes?: number;
   seeders: number;
   leechers: number;
   category?: string;
@@ -159,6 +161,8 @@ export interface LibraryRequest {
   message?: string;
   /** Where the book was filed, relative to the library folder. */
   libraryPath?: string;
+  /** When the ebook was emailed to the owner's Kindle. */
+  kindleSentAt?: string;
   /** Who asked for it. */
   userId?: number;
   userName?: string;

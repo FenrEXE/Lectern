@@ -123,6 +123,20 @@ const migrations: string[] = [
   CREATE INDEX mousetraps_due ON mousetraps (status, next_check);
   CREATE INDEX mousetraps_user ON mousetraps (user_id);
   `,
+  // 7: account checks before downloading, safer mousetraps, notifications, Send to Kindle.
+  //  - requests remember the torrent's size and whether it was freeleech (for the buffer check);
+  //  - an auto mousetrap that had to wait (limits, ratio) is tried again at auto_retry_at;
+  //  - each profile can have its own notification address and Kindle address.
+  `
+  ALTER TABLE requests ADD COLUMN size_bytes INTEGER;
+  ALTER TABLE requests ADD COLUMN freeleech INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE requests ADD COLUMN kindle_sent_at TEXT;
+  ALTER TABLE mousetraps ADD COLUMN auto_retry_at INTEGER;
+  ALTER TABLE users ADD COLUMN notify_url TEXT;
+  ALTER TABLE users ADD COLUMN notify_format TEXT NOT NULL DEFAULT 'ntfy';
+  ALTER TABLE users ADD COLUMN kindle_email TEXT;
+  ALTER TABLE users ADD COLUMN kindle_auto INTEGER NOT NULL DEFAULT 0;
+  `,
 ];
 
 /** Open (or create) the database and bring its schema up to date. */

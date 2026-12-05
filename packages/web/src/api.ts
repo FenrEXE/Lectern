@@ -30,6 +30,18 @@ export function whenSignedOut(handler: () => void): void {
   onSignedOut = handler;
 }
 
+/** An error from the server, with its machine-readable code when it sent one. */
+export class ApiError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+    /** e.g. 'account-check': the MAM account check said no, and adding anyway is allowed. */
+    readonly code?: string,
+  ) {
+    super(message);
+  }
+}
+
 async function request<T>(url: string, init?: RequestInit): Promise<T> {
   const res = await fetch(url, {
     ...init,
@@ -38,13 +50,15 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
   if (!res.ok) {
     if (res.status === 401 && !url.startsWith('/api/auth/')) onSignedOut();
     let message = `${url} answered ${res.status}`;
+    let code: string | undefined;
     try {
-      const body = (await res.json()) as { error?: string };
+      const body = (await res.json()) as { error?: string; code?: string };
       if (body.error) message = body.error;
+      code = body.code;
     } catch {
       /* not JSON; keep the generic message */
     }
-    throw new Error(message);
+    throw new ApiError(message, res.status, code);
   }
   return (await res.json()) as T;
 }
@@ -64,9 +78,17 @@ export interface SettingView {
   source: 'saved' | 'environment' | 'default';
 }
 
+/** Lectern-only options (no environment variable), set by an admin. */
+export interface AppOptions {
+  showProfiles: boolean;
+  trapUnsatReserve: number;
+  trapDailyAutoAdds: number;
+  trapMinRatio: number;
+}
+
 export interface AdminSettings {
   settings: SettingView[];
-  options: { showProfiles: boolean };
+  options: AppOptions;
   /** The VPN interface MAM traffic must use; only set in the environment. */
   mamInterface: string | null;
 }
@@ -99,6 +121,22 @@ export interface ProfileInput {
   libraries?: Partial<Record<MediaKind, ProfileLibrary>>;
 }
 
+export type NotifyFormat = 'ntfy' | 'discord' | 'json';
+
+/** Your own delivery settings (GET /api/me/delivery). */
+export interface Delivery {
+  notifyUrl: string | null;
+  notifyFormat: NotifyFormat;
+  kindleEmail: string | null;
+  /** Send each new ebook to the Kindle as soon as it's filed. */
+  kindleAuto: boolean;
+  /** An admin has set up an email account to send from. */
+  kindleReady: boolean;
+}
+
+/** 'library': it's in your library. 'requested': you've added it and it's on its way. */
+export type Owned = 'library' | 'requested';
+
 export const api = {
   // ── Signing in ──
   me: () => request<MeResponse>('/api/auth/me'),
@@ -109,6 +147,10 @@ export const api = {
   logout: () => post<{ ok: true }>('/api/auth/logout'),
   updateMe: (changes: { defaultKind?: MediaKind; language?: string; currentPassword?: string; newPassword?: string }) =>
     put<Profile>('/api/me', changes),
+
+  delivery: () => request<Delivery>('/api/me/delivery'),
+  saveDelivery: (changes: Partial<Omit<Delivery, 'kindleReady'>>) => put<Delivery>('/api/me/delivery', changes),
+  testNotify: () => post<{ ok: true; message: string }>('/api/me/delivery/test-notify'),
 
   status: () => request<StatusResponse>('/api/status'),
   mamStats: () => request<MamStatsResponse>('/api/mam/stats'),
@@ -143,13 +185,22 @@ export const api = {
       book: { title: book.title, subtitle: book.subtitle, authors: book.authors, series: book.series, isbn: book.isbn },
     }),
 
+  /** Which of these books this profile already has (Audiobookshelf, or added with Lectern). Never MAM. */
+  libraryHas: (kind: MediaKind, books: Array<Pick<Book, 'title' | 'authors' | 'asin' | 'isbn'> & { id: string }>) =>
+    post<{ owned: Record<string, Owned>; checked: boolean }>('/api/library/has', {
+      kind,
+      books: books.slice(0, 100).map((b) => ({ id: b.id, title: b.title, authors: b.authors.slice(0, 10), asin: b.asin, isbn: b.isbn })),
+    }),
+
   // ── Add to Library ──
   requests: (everyone = false) => request<LibraryRequest[]>(`/api/requests${everyone ? '?all=1' : ''}`),
 
-  addToLibrary: (book: Book, kind: MediaKind, torrent: MamTorrent) =>
+  /** `force`: add even though the MAM account check warned against it. */
+  addToLibrary: (book: Book, kind: MediaKind, torrent: MamTorrent, force = false) =>
     post<LibraryRequest>('/api/requests', {
       kind,
-      torrent: { id: torrent.id, title: torrent.title },
+      force,
+      torrent: { id: torrent.id, title: torrent.title, sizeBytes: torrent.sizeBytes, freeleech: torrent.freeleech },
       book: {
         title: book.title,
         subtitle: book.subtitle,
@@ -166,6 +217,7 @@ export const api = {
     }),
 
   retry: (id: number) => post<LibraryRequest>(`/api/requests/${id}/retry`),
+  sendToKindle: (id: number) => post<{ ok: true; message: string }>(`/api/requests/${id}/kindle`),
 
   // ── Mousetraps: books you're waiting for on MAM ──
   mousetraps: (everyone = false) => request<MousetrapsResponse>(`/api/mousetraps${everyone ? '?all=1' : ''}`),
@@ -192,14 +244,15 @@ export const api = {
     request<Mousetrap>(`/api/mousetraps/${id}`, { method: 'PATCH', body: JSON.stringify(changes) }),
   removeMousetrap: (id: number) => request<{ ok: true }>(`/api/mousetraps/${id}`, { method: 'DELETE' }),
   checkMousetrap: (id: number) => post<Mousetrap>(`/api/mousetraps/${id}/check`),
-  addFromMousetrap: (id: number) => post<Mousetrap>(`/api/mousetraps/${id}/add`),
+  /** `force`: add even though the MAM account check warned against it. */
+  addFromMousetrap: (id: number, force = false) => post<Mousetrap>(`/api/mousetraps/${id}/add`, { force }),
 
   // ── Admin ──
   admin: {
     settings: () => request<AdminSettings>('/api/admin/settings'),
-    saveSettings: (changes: { values?: Record<string, string | null>; options?: { showProfiles?: boolean } }) =>
+    saveSettings: (changes: { values?: Record<string, string | null>; options?: Partial<AppOptions> }) =>
       put<AdminSettings>('/api/admin/settings', changes),
-    test: (service: 'mam' | 'qbittorrent' | 'audiobookshelf' | 'google') => post<TestResult>(`/api/admin/test/${service}`),
+    test: (service: 'mam' | 'torrent' | 'audiobookshelf' | 'google' | 'smtp') => post<TestResult>(`/api/admin/test/${service}`),
     absLibraries: () => request<AbsLibrary[]>('/api/admin/abs/libraries'),
     tidy: () => request<TidyRunResponse>('/api/admin/tidy'),
     tidyScan: (libraryId: string) => post<TidyRun>('/api/admin/tidy/scan', { libraryId }),

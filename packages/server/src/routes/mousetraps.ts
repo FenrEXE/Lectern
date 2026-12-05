@@ -4,7 +4,7 @@
 // PATCH  /api/mousetraps/:id {mode?, paused?}
 // DELETE /api/mousetraps/:id
 // POST   /api/mousetraps/:id/check       check MAM now (at most every 30 minutes)
-// POST   /api/mousetraps/:id/add         add a found book to your library
+// POST   /api/mousetraps/:id/add {force?} add a found book to your library (force: past the account check)
 import type { FastifyInstance, FastifyReply } from 'fastify';
 import { z } from 'zod';
 import type { Mousetrap, MousetrapsResponse } from '@lectern/shared';
@@ -30,7 +30,7 @@ const changeBody = z.object({ mode: z.enum(['notify', 'auto']).optional(), pause
 const idParams = z.object({ id: z.coerce.number().int().positive() });
 
 const fail = (reply: FastifyReply, err: unknown) => {
-  if (err instanceof MousetrapError) return reply.code(err.statusCode).send({ error: err.message });
+  if (err instanceof MousetrapError) return reply.code(err.statusCode).send({ error: err.message, ...(err.code ? { code: err.code } : {}) });
   throw err;
 };
 
@@ -86,7 +86,8 @@ export function mousetrapRoutes(app: FastifyInstance, traps: MousetrapService): 
     const params = idParams.safeParse(req.params);
     if (!params.success) return reply.code(400).send({ error: 'Bad request' });
     try {
-      return await traps.addFound(params.data.id, req.user!.id, req.user!.role === 'admin');
+      const force = (req.body as { force?: unknown } | undefined)?.force === true;
+      return await traps.addFound(params.data.id, req.user!.id, req.user!.role === 'admin', force);
     } catch (err) {
       return fail(reply, err);
     }

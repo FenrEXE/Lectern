@@ -2,7 +2,7 @@
 import { computed, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import type { BookDetails, FoundBook, MediaKind, SearchResponse } from '@lectern/shared';
-import { api } from '../api';
+import { api, type Owned } from '../api';
 import BookRow from '../components/BookRow.vue';
 import BookSheet from '../components/BookSheet.vue';
 import { askToSearch, takeSearchAsk } from '../searchIntent';
@@ -30,6 +30,8 @@ const loading = ref(false);
 const error = ref<string>();
 const open = ref<FoundBook>();
 const showOthers = ref(false);
+// Books you already have, by id: marked so nobody downloads twice by accident.
+const owned = ref<Record<string, Owned>>({});
 
 let inFlight: AbortController | undefined;
 
@@ -60,6 +62,19 @@ async function loadDetails(list: FoundBook[]): Promise<void> {
   } catch {
     // Covers are a nice-to-have; the list works without them.
   }
+  // Details can add an ASIN, which recognises more of your books.
+  void checkOwned(list.map(withDetails));
+}
+
+async function checkOwned(list: FoundBook[]): Promise<void> {
+  const unknown = list.filter((b) => !owned.value[b.id]);
+  if (!unknown.length) return;
+  try {
+    const answer = await api.libraryHas(kind.value, unknown);
+    owned.value = { ...owned.value, ...answer.owned };
+  } catch {
+    // Only a hint; searching works without it.
+  }
 }
 
 // A search contacts MAM only when Search was pressed (or a "Did you mean"
@@ -71,11 +86,13 @@ async function load(): Promise<void> {
   result.value = undefined;
   error.value = undefined;
   showOthers.value = false;
+  owned.value = {};
   if (q.value.trim().length < 2) return;
   const controller = (inFlight = new AbortController());
   loading.value = true;
   try {
     result.value = await api.search(q.value, kind.value, controller.signal, cachedOnly);
+    void checkOwned([...result.value.books, ...result.value.others]);
     void loadDetails(result.value.books);
   } catch (err) {
     if (!controller.signal.aborted) error.value = (err as Error).message;
@@ -127,12 +144,11 @@ function tryInstead(text: string): void {
     <button type="submit">Search</button>
   </form>
 
-  <div class="kinds" role="group" aria-label="What to look for">
+  <div class="segmented kinds" role="group" aria-label="What to look for">
     <button
       v-for="k in (['audiobook', 'ebook'] as const)"
       :key="k"
       type="button"
-      class="kind"
       :aria-pressed="kind === k"
       @click="setKind(k)"
     >
@@ -142,14 +158,14 @@ function tryInstead(text: string): void {
 
   <p v-if="!q" class="hint">Search MAM by author, title or series, then press Search.</p>
 
-  <ul v-else-if="loading" class="list" aria-label="Loading results">
+  <ul v-else-if="loading" class="card-list" aria-label="Loading results">
     <li v-for="n in 4" :key="n" class="skeleton" />
   </ul>
 
-  <p v-else-if="error" class="notice">Search didn’t work: {{ error }}</p>
+  <p v-else-if="error" class="notice notice--error">Search didn’t work: {{ error }}</p>
 
   <template v-else-if="result">
-    <p v-if="result.status !== 'ok'" class="notice">{{ result.message }}</p>
+    <p v-if="result.status !== 'ok'" class="notice notice--warn">{{ result.message }}</p>
 
     <div v-else-if="result.notCached" class="notice nothing">
       <p>Press Search to look for “{{ result.query }}” on MAM.</p>
@@ -165,7 +181,7 @@ function tryInstead(text: string): void {
         <p v-else class="muted small">Check the spelling, or try just the author’s surname.</p>
       </div>
 
-      <ul v-if="books.length" class="list">
+      <ul v-if="books.length" class="card-list">
         <li v-for="book in books" :key="book.id">
           <BookRow
             :book="book"
@@ -173,6 +189,7 @@ function tryInstead(text: string): void {
             :torrent="book.torrents[0]"
             :versions="book.torrents.length"
             :pack="book.pack"
+            :owned="owned[book.id]"
             @open="open = book"
           />
         </li>
@@ -184,10 +201,10 @@ function tryInstead(text: string): void {
       </p>
 
       <template v-if="others.length">
-        <button type="button" class="link" :aria-expanded="showOthers" @click="showOthers = !showOthers">
+        <button type="button" class="link-btn more" :aria-expanded="showOthers" @click="showOthers = !showOthers">
           {{ showOthers ? 'Hide' : 'Show' }} {{ others.length }} more that matched another way (narrator, tags…)
         </button>
-        <ul v-if="showOthers" class="list">
+        <ul v-if="showOthers" class="card-list">
           <li v-for="book in others" :key="book.id">
             <BookRow
               :book="book"
@@ -195,6 +212,7 @@ function tryInstead(text: string): void {
               :torrent="book.torrents[0]"
               :versions="book.torrents.length"
               :pack="book.pack"
+              :owned="owned[book.id]"
               @open="open = book"
             />
           </li>
@@ -208,8 +226,13 @@ function tryInstead(text: string): void {
 
 <style scoped>
 .search {
+  position: sticky;
+  top: calc(60px + env(safe-area-inset-top));
+  z-index: 4;
   display: flex;
   gap: 8px;
+  padding: 4px 0 8px;
+  background: var(--bg);
 }
 
 .search input {
@@ -236,41 +259,7 @@ function tryInstead(text: string): void {
   cursor: pointer;
 }
 
-.kinds {
-  display: inline-flex;
-  gap: 4px;
-  margin: 12px 0 16px;
-  padding: 4px;
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: 999px;
-}
-
-.kind {
-  min-height: 36px;
-  padding: 0 16px;
-  font: inherit;
-  font-size: 14px;
-  font-weight: 600;
-  color: var(--text-muted);
-  background: transparent;
-  border: 0;
-  border-radius: 999px;
-  cursor: pointer;
-}
-
-.kind[aria-pressed='true'] {
-  color: var(--accent-text);
-  background: var(--accent);
-}
-
-.list {
-  display: grid;
-  gap: 10px;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
+.kinds { margin: 4px 0 16px; background: var(--surface); }
 
 .skeleton {
   height: 104px;
@@ -288,52 +277,7 @@ function tryInstead(text: string): void {
   .skeleton { animation: none; }
 }
 
-.hint, .muted { color: var(--text-muted); }
-.small { font-size: 13px; }
-
-.did-you-mean {
-  margin: 0 0 12px;
-  font-size: 15px;
-}
-
-.did-you-mean a {
-  font-weight: 600;
-  font-style: italic;
-  color: var(--accent);
-}
-
-.notice {
-  padding: 14px 16px;
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-}
-
-.visually-hidden {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
-  clip-path: inset(50%);
-  white-space: nowrap;
-}
-.nothing p { margin: 0 0 10px; }
+.hint { color: var(--text-muted); }
 .nothing .btn { text-decoration: none; }
-
-.link {
-  min-height: 44px;
-  margin: 6px 0;
-  padding: 0;
-  font: inherit;
-  font-size: 14px;
-  font-weight: 600;
-  color: var(--green-500);
-  background: none;
-  border: 0;
-  cursor: pointer;
-}
-
-@media (prefers-color-scheme: dark) {
-  .link { color: #8fbf9f; }
-}
+.more { margin: 10px 0; }
 </style>

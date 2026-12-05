@@ -19,6 +19,12 @@ import { deleteSetting, type Db } from './db.js';
 /** Settings the admin panel can change, with the environment variable each overrides. */
 export const EDITABLE_SETTINGS = [
   'MAM_ID',
+  'TORRENT_CLIENT',
+  'TR_URL',
+  'TR_USER',
+  'TR_PASS',
+  'DELUGE_URL',
+  'DELUGE_PASS',
   'QB_URL',
   'QB_USER',
   'QB_PASS',
@@ -31,17 +37,36 @@ export const EDITABLE_SETTINGS = [
   'ABS_API_KEY',
   'GOOGLE_BOOKS_API_KEY',
   'AUDIBLE_REGION',
+  'SMTP_HOST',
+  'SMTP_PORT',
+  'SMTP_SECURE',
+  'SMTP_USER',
+  'SMTP_PASS',
+  'SMTP_FROM',
 ] as const;
 
 export type SettingKey = (typeof EDITABLE_SETTINGS)[number];
 
-export const SECRET_SETTINGS: ReadonlySet<SettingKey> = new Set(['MAM_ID', 'QB_PASS', 'QB_API_KEY', 'ABS_API_KEY', 'GOOGLE_BOOKS_API_KEY']);
+export const SECRET_SETTINGS: ReadonlySet<SettingKey> = new Set(['MAM_ID', 'QB_PASS', 'QB_API_KEY', 'ABS_API_KEY', 'GOOGLE_BOOKS_API_KEY', 'SMTP_PASS', 'TR_PASS', 'DELUGE_PASS']);
 
 /** Lectern-only options that have no environment variable. */
 export interface AppOptions {
   /** Show profile names on the sign-in page (otherwise people type their name). */
   showProfiles: boolean;
+  /** Mousetraps that add on their own always leave this many unsatisfied slots free. */
+  trapUnsatReserve: number;
+  /** At most this many automatic adds a day, across all mousetraps. */
+  trapDailyAutoAdds: number;
+  /** Automatic adds that cost ratio only happen when the ratio is at least this. */
+  trapMinRatio: number;
 }
+
+export const DEFAULT_OPTIONS: AppOptions = {
+  showProfiles: true,
+  trapUnsatReserve: 5,
+  trapDailyAutoAdds: 5,
+  trapMinRatio: 1.5,
+};
 
 /** How one setting looks to the admin panel. */
 export interface SettingView {
@@ -69,6 +94,9 @@ const ADDRESS_SECRETS = [
     ],
   },
   { address: 'ABS_URL', service: 'Audiobookshelf', secrets: [{ key: 'ABS_API_KEY', what: 'API key' }] },
+  { address: 'TR_URL', service: 'Transmission', secrets: [{ key: 'TR_PASS', what: 'password' }] },
+  { address: 'DELUGE_URL', service: 'Deluge', secrets: [{ key: 'DELUGE_PASS', what: 'password' }] },
+  { address: 'SMTP_HOST', service: 'the email server', secrets: [{ key: 'SMTP_PASS', what: 'password' }] },
 ] as const;
 
 const PREFIX = 'setting.';
@@ -177,20 +205,28 @@ export class Settings {
   }
 
   options(): AppOptions {
-    const row = this.db.prepare("SELECT value FROM kv WHERE key = 'option.showProfiles'").get() as
-      | { value: string }
-      | undefined;
-    return { showProfiles: row ? row.value === 'true' : true };
+    const rows = this.db.prepare("SELECT key, value FROM kv WHERE key LIKE 'option.%'").all() as Array<{ key: string; value: string }>;
+    const out: AppOptions = { ...DEFAULT_OPTIONS };
+    for (const { key, value } of rows) {
+      const name = key.slice('option.'.length) as keyof AppOptions;
+      if (!(name in DEFAULT_OPTIONS)) continue;
+      if (typeof DEFAULT_OPTIONS[name] === 'boolean') (out[name] as boolean) = value === 'true';
+      else if (Number.isFinite(Number(value))) (out[name] as number) = Number(value);
+    }
+    return out;
   }
 
   setOptions(options: Partial<AppOptions>): void {
-    if (options.showProfiles !== undefined) {
-      this.db
-        .prepare(
-          `INSERT INTO kv (key, value, updated_at) VALUES ('option.showProfiles', ?, ?)
-           ON CONFLICT (key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
-        )
-        .run(String(options.showProfiles), Date.now());
-    }
+    this.db.transaction(() => {
+      for (const [name, value] of Object.entries(options)) {
+        if (value === undefined || !(name in DEFAULT_OPTIONS)) continue;
+        this.db
+          .prepare(
+            `INSERT INTO kv (key, value, updated_at) VALUES (?, ?, ?)
+             ON CONFLICT (key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
+          )
+          .run(`option.${name}`, String(value), Date.now());
+      }
+    })();
   }
 }

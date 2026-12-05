@@ -10,15 +10,13 @@
 // changing the Web UI password doesn't break Lectern. Older versions keep
 // using the username and password.
 import { USER_AGENT, type FetchFn } from '../http.js';
+import { TorrentClientError, type AddOptions, type ClientErrorKind, type TorrentClient, type TorrentStatus } from '../torrent/client.js';
 
-export type QbErrorKind = 'not-configured' | 'unreachable' | 'bad-login' | 'banned' | 'error';
+export type QbErrorKind = ClientErrorKind;
 
-export class QbError extends Error {
-  constructor(
-    readonly kind: QbErrorKind,
-    message: string,
-  ) {
-    super(message);
+export class QbError extends TorrentClientError {
+  constructor(kind: QbErrorKind, message: string) {
+    super(kind, message);
     this.name = 'QbError';
   }
 }
@@ -64,7 +62,9 @@ export function hasError(t: QbTorrent): boolean {
   return ERROR_STATES.has(t.state);
 }
 
-export class QbClient {
+export class QbClient implements TorrentClient {
+  readonly label = 'qBittorrent';
+
   private sid?: string;
   /** Which url/user/password the current session belongs to. */
   private sidFor?: string;
@@ -127,6 +127,38 @@ export class QbClient {
   async files(hash: string): Promise<QbFile[]> {
     const res = await this.call(`/api/v2/torrents/files?${new URLSearchParams({ hash })}`);
     return (await res.json()) as QbFile[];
+  }
+
+  // ── The common shape (TorrentClient) ──
+
+  async describe(): Promise<string> {
+    const version = (await this.version()).trim();
+    return `qBittorrent ${version}, signed in ${this.usesApiKey() ? 'with the API key' : 'with the username and password'}.`;
+  }
+
+  async add(file: Buffer, opts: AddOptions): Promise<void> {
+    await this.ensureCategory(opts.category, opts.savePath);
+    await this.addTorrent(file, { category: opts.category, savePath: opts.savePath, tags: opts.tags.join(',') });
+  }
+
+  async status(hash: string): Promise<TorrentStatus | undefined> {
+    const t = await this.torrent(hash);
+    if (!t) return undefined;
+    return {
+      hash: t.hash,
+      name: t.name,
+      progress: Math.min(1, t.progress),
+      state: t.state,
+      savePath: t.save_path,
+      // qBittorrent says 8640000 when it doesn't know.
+      etaSeconds: t.eta > 0 && t.eta < 8_640_000 ? t.eta : undefined,
+      finished: isFinished(t),
+      error: hasError(t),
+    };
+  }
+
+  async fileNames(hash: string): Promise<string[]> {
+    return (await this.files(hash)).map((f) => f.name);
   }
 
   // ── Plumbing ──

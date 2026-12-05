@@ -122,8 +122,9 @@ export class AbsClient {
   // ── Tidy up ──
 
   /** One page of a library's books (page 0 first). */
-  async libraryItems(libraryId: string, page: number, limit = 100): Promise<{ items: AbsItem[]; total: number }> {
-    const params = new URLSearchParams({ limit: String(limit), page: String(page), minified: '0' });
+  async libraryItems(libraryId: string, page: number, limit = 100, minified = false): Promise<{ items: AbsItem[]; total: number }> {
+    // minified: shorter answers (authors as one line of text), enough to recognise a book.
+    const params = new URLSearchParams({ limit: String(limit), page: String(page), minified: minified ? '1' : '0' });
     const res = await this.call('GET', `/api/libraries/${encodeURIComponent(libraryId)}/items?${params}`, 'Audiobookshelf doesn’t know that library ID.');
     const body = (await res.json()) as { results?: unknown[]; total?: number };
     const items = (body.results ?? []).map(parseAbsItem).filter((i): i is AbsItem => !!i);

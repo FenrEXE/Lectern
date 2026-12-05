@@ -25,8 +25,8 @@ export function healthRoutes(
       version,
       services: {
         mam: mam.isConfigured() ? 'configured' : 'not-configured',
-        // A username and password are optional: qBittorrent can skip logins for local addresses.
-        qbittorrent: state(config.qbittorrent.url),
+        // Whichever torrent client is chosen (the name is kept for older web apps).
+        qbittorrent: requests.clientConfigured() ? 'configured' : 'not-configured',
         audiobookshelf: state(config.audiobookshelf.url, config.audiobookshelf.apiKey),
       },
       canAdd: { audiobook: requests.canAdd('audiobook', req.user), ebook: requests.canAdd('ebook', req.user) },

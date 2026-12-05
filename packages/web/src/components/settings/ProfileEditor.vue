@@ -220,10 +220,10 @@ function submit(): void {
   margin-left: auto;
 }
 .link-check--ok { color: #3e8a5c; }
-.link-check--bad { color: #b3412f; font-weight: 600; }
+.link-check--bad { color: var(--danger); font-weight: 600; }
 
 @media (prefers-color-scheme: dark) {
   .link-check--ok { color: #6fbf8c; }
-  .link-check--bad { color: #e08a7a; }
+  .link-check--bad { color: var(--danger); }
 }
 </style>

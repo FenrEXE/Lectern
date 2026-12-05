@@ -14,6 +14,9 @@ import type { FetchFn } from './http.js';
 import { AbsClient } from './audiobookshelf/client.js';
 import { MamClient, type MamClientOptions } from './mam/client.js';
 import { QbClient } from './qbittorrent/client.js';
+import { ChosenClient } from './torrent/client.js';
+import { TransmissionClient } from './torrent/transmission.js';
+import { DelugeClient } from './torrent/deluge.js';
 import { RequestService } from './requests/service.js';
 import { adminRoutes } from './routes/admin.js';
 import { authRoutes } from './routes/auth.js';
@@ -29,6 +32,11 @@ import { mousetrapRoutes } from './routes/mousetraps.js';
 import { MamStatsService } from './mam/stats.js';
 import { mamStatsRoutes } from './routes/mamStats.js';
 import { Settings } from './settings.js';
+import { OwnedBooks } from './library/owned.js';
+import { libraryRoutes } from './routes/library.js';
+import { Notifier } from './notify/notifier.js';
+import { deliveryRoutes } from './routes/delivery.js';
+import { KindleSender, type Mailer } from './kindle/sender.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
@@ -55,6 +63,8 @@ export interface AppOptions {
   mousetraps?: { now?: () => number; random?: () => number };
   /** Tidy up options, for tests (no pauses). */
   tidy?: { sleep?: (ms: number) => Promise<void> };
+  /** Replaceable email sender, for tests. */
+  mailer?: () => Mailer;
 }
 
 declare module 'fastify' {
@@ -84,24 +94,69 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
 
   const mam = new MamClient({ db: opts.db, config, fetch: fetchFn, log: app.log, ...opts.mam });
   const qb = new QbClient(() => config().qbittorrent, fetchFn);
+  // The torrent client chosen in Settings; switching needs no restart.
+  const client = new ChosenClient(() => config().torrentClient.type, {
+    qbittorrent: qb,
+    transmission: new TransmissionClient(() => config().torrentClient.transmission, fetchFn),
+    deluge: new DelugeClient(() => config().torrentClient.deluge, fetchFn),
+  });
   const abs = new AbsClient(() => config().audiobookshelf, fetchFn);
-  const requests = new RequestService({ db: opts.db, config, users, fetch: fetchFn, mam, qb, abs, log: app.log });
+  const mamStats = new MamStatsService({ db: opts.db, mam, log: app.log });
+  const notifier = new Notifier({ db: opts.db, fetch: fetchFn, log: app.log });
+  const notify = (userId: number | null, note: Parameters<Notifier['send']>[1]) => void notifier.send(userId, note);
+  const kindle = new KindleSender({
+    db: opts.db,
+    config,
+    ebookDir: (userId) => (userId != null ? users.get(userId)?.libraries.ebook.dir : config().libraries.ebook),
+    mailer: opts.mailer,
+    log: app.log,
+  });
+  deliveryRoutes(app, { db: opts.db, notifier, kindle });
+  const requests = new RequestService({
+    db: opts.db,
+    config,
+    users,
+    fetch: fetchFn,
+    mam,
+    client,
+    abs,
+    stats: () => mamStats.read().stats,
+    notify,
+    log: app.log,
+  });
 
   healthRoutes(app, config, mam, requests, opts.version);
   authRoutes(app, { users, sessions, limiter: new LoginLimiter(), settings, config, setupCode: opts.setupCode });
-  adminRoutes(app, { settings, config, users, sessions, mam, qb, abs, fetch: fetchFn, downloadsFolder: () => requests.downloadsFolder() });
+  adminRoutes(app, { settings, config, users, sessions, mam, client, abs, fetch: fetchFn, downloadsFolder: () => requests.downloadsFolder() });
   searchRoutes(app, { db: opts.db, config, fetch: fetchFn, mam });
   browseRoutes(app, { db: opts.db, config, fetch: fetchFn });
   coverRoutes(app, { dataDir: config().dataDir, fetch: fetchFn });
-  requestRoutes(app, requests);
+  requestRoutes(app, requests, kindle);
+  const owned = new OwnedBooks({ db: opts.db, abs, users });
+  libraryRoutes(app, owned);
+  // A filed book shows up in Audiobookshelf after its scan: re-read that library next time.
+  // New ebooks go to the owner's Kindle, if they asked for that.
+  requests.onDone = (requestId, libraryId) => {
+    owned.forget(libraryId);
+    void kindle.autoSend(requestId);
+  };
   const tidy = new TidyService({ db: opts.db, abs, fetch: fetchFn, config, log: app.log, ...opts.tidy });
   tidy.markInterrupted();
   tidyRoutes(app, tidy);
   app.decorate('tidy', tidy);
-  const mousetraps = new MousetrapService({ db: opts.db, mam, requests, users, log: app.log, ...opts.mousetraps });
+  const mousetraps = new MousetrapService({
+    db: opts.db,
+    mam,
+    requests,
+    users,
+    options: () => settings.options(),
+    inLibrary: (userId, kind, book) => owned.has(userId, kind, book),
+    notify,
+    log: app.log,
+    ...opts.mousetraps,
+  });
   mousetrapRoutes(app, mousetraps);
   app.decorate('mousetraps', mousetraps);
-  const mamStats = new MamStatsService({ db: opts.db, mam, log: app.log });
   mamStatsRoutes(app, mamStats);
 
   // Background jobs (off in tests): following downloads, and the hourly MAM account check.

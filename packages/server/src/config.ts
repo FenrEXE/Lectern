@@ -23,6 +23,18 @@ const schema = z.object({
   TRUST_PROXY: optional,
   MAM_ID: optional,
   MAM_REQUIRE_INTERFACE: optional,
+  TORRENT_CLIENT: z
+    .string()
+    .trim()
+    .toLowerCase()
+    .transform((v) => v || 'qbittorrent')
+    .pipe(z.enum(['qbittorrent', 'transmission', 'deluge']))
+    .default('qbittorrent'),
+  TR_URL: optionalUrl,
+  TR_USER: optional,
+  TR_PASS: optional,
+  DELUGE_URL: optionalUrl,
+  DELUGE_PASS: optional,
   QB_URL: optionalUrl,
   QB_USER: optional,
   QB_PASS: optional,
@@ -45,6 +57,12 @@ const schema = z.object({
     .pipe(z.enum(['us', 'uk', 'ca', 'au', 'de', 'fr', 'it', 'es', 'in', 'jp']))
     .default('us'),
   GOOGLE_BOOKS_API_KEY: optional,
+  SMTP_HOST: optional,
+  SMTP_PORT: optional.refine((v) => v === undefined || /^\d{1,5}$/.test(v), 'must be a port number'),
+  SMTP_SECURE: optional,
+  SMTP_USER: optional,
+  SMTP_PASS: optional,
+  SMTP_FROM: optional.refine((v) => v === undefined || /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v), 'must be an email address'),
 });
 
 export interface Config {
@@ -63,6 +81,17 @@ export interface Config {
     /** A network interface (e.g. "wg0") that must exist before Lectern talks to MAM. */
     requireInterface?: string;
   };
+  /** Which torrent client gets the downloads, and how to reach Transmission or Deluge. */
+  torrentClient: {
+    type: 'qbittorrent' | 'transmission' | 'deluge';
+    transmission: { url?: string; username?: string; password?: string };
+    deluge: { url?: string; password?: string };
+  };
+  /**
+   * qBittorrent's connection, plus settings for whichever client is used (the
+   * QB_ names are kept so existing setups don't break): category, save path,
+   * and the path mapping.
+   */
   qbittorrent: {
     url?: string;
     username?: string;
@@ -85,6 +114,16 @@ export interface Config {
   audiobookshelf: { url?: string; apiKey?: string; libraryIds: { audiobook?: string; ebook?: string } };
   audibleRegion: string;
   googleBooksApiKey?: string;
+  /** An email account Lectern sends from (Send to Kindle). Unset host = off. */
+  smtp: {
+    host?: string;
+    port: number;
+    /** true: TLS from the start (usually port 465). false: STARTTLS (usually 587). */
+    secure: boolean;
+    user?: string;
+    pass?: string;
+    from?: string;
+  };
 }
 
 /**
@@ -115,6 +154,11 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     logLevel: e.LOG_LEVEL,
     trustProxy: parseTrustProxy(e.TRUST_PROXY),
     mam: { cookie: mamCookie || undefined, requireInterface: e.MAM_REQUIRE_INTERFACE },
+    torrentClient: {
+      type: e.TORRENT_CLIENT,
+      transmission: { url: trimSlash(e.TR_URL), username: e.TR_USER, password: e.TR_PASS },
+      deluge: { url: trimSlash(e.DELUGE_URL), password: e.DELUGE_PASS },
+    },
     qbittorrent: {
       url: trimSlash(e.QB_URL),
       username: e.QB_USER,
@@ -133,6 +177,15 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     },
     audibleRegion: e.AUDIBLE_REGION,
     googleBooksApiKey: e.GOOGLE_BOOKS_API_KEY,
+    smtp: {
+      host: e.SMTP_HOST,
+      port: e.SMTP_PORT ? Number(e.SMTP_PORT) : 587,
+      // Unset: decide from the port, as most mail providers expect.
+      secure: e.SMTP_SECURE ? e.SMTP_SECURE === 'true' : e.SMTP_PORT === '465',
+      user: e.SMTP_USER,
+      pass: e.SMTP_PASS,
+      from: e.SMTP_FROM ?? (e.SMTP_USER?.includes('@') ? e.SMTP_USER : undefined),
+    },
   };
 }
 

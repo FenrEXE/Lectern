@@ -6,7 +6,9 @@ This repo is **public**, so nothing here names people, hosts, addresses or real 
 The owner's own deployment (the home server, its folders, VPN and other apps) is
 described in the owner's private seedbox repo (`LAYOUT.md` there), not here.
 
-_Last updated: 2026-12-03. `main` = 343df64 (mousetraps + clean-up)._
+_Last updated: 2026-12-04. Branch `mousesearch-ideas` (PR) adds the account check, safer
+auto mousetraps, "in your library", notifications, Send to Kindle, Transmission/Deluge and a
+UI clean-up, after comparing Lectern with MouseSearch (ideas only, no code)._
 
 ## How we work
 
@@ -39,6 +41,7 @@ _Last updated: 2026-12-03. `main` = 343df64 (mousetraps + clean-up)._
 | Mousetraps | The owner chooses per trap whether it notifies or auto-adds. Checks run every ~12 hours. |
 | Licence | GPL-3.0-or-later. Brand: forest green `#1F3A2E`, cream `#F1E6CF`. |
 | Look and feel | Like Audible/Amazon: simple, cover-forward, phone first, runs in the browser (no native app). |
+| Not copied from MouseSearch | No auto-buying VIP, upload credit or wedges (bonus store isn't one of Lectern's three MAM endpoints), no dynamic seedbox IP updater, no `dlLink`. |
 
 ## Where things stand
 
@@ -48,6 +51,10 @@ Done and deployed (see the roadmap in `CLAUDE.md`):
 - mousetraps, the README, the Docker image and CI.
 
 **Open work, in rough priority order:**
+
+0. **Roll out `mousesearch-ideas`** (migration 7). Then test for real: a notification address
+   (ntfy), Send to Kindle with a real SMTP account, and the account check with real stats.
+   Transmission and Deluge are tested only against fakes of their APIs.
 
 1. **Tidy up still picks wrong or different-series matches sometimes.** The plan was to get a
    real scan export from the server and turn the bad cases into regression tests in
@@ -78,7 +85,7 @@ Server: `packages/server/src`
 |---|---|---|
 | Startup | `index.ts`, `app.ts` | `app.ts` builds Fastify, wires the services and starts the background jobs (unless `watchDownloads: false`, which tests use). |
 | Config | `config.ts`, `settings.ts` | Environment values are defaults and values saved in the DB win. Always use `readConfig()`. Secrets are masked; changing an address needs its secret typed again. |
-| Database | `db.ts` | Numbered migrations through `user_version`. Currently 6: 4 is `users.language`, 5 is `tidy_runs`/`tidy_items`, 6 is `mousetraps`. Add new ones at the end and never edit old ones. Also a `kv` table, used for counters and caches. |
+| Database | `db.ts` | Numbered migrations through `user_version`. Currently 7: 4 is `users.language`, 5 is `tidy_runs`/`tidy_items`, 6 is `mousetraps`, 7 is request size/freeleech/kindle_sent_at, `mousetraps.auto_retry_at`, and per-profile notify/Kindle columns. Add new ones at the end and never edit old ones. Also a `kv` table, used for counters and caches. |
 | Auth | `auth/*`, `routes/auth.ts` | The guard decides by `req.routeOptions.url`. It also checks Origin, uses scrypt and hashed session tokens, needs a setup code, and runs a login limiter. |
 | MAM | `mam/client.ts`, `mam/parse.ts`, `mam/stats.ts` | The only code that talks to MAM: a queue with 2 s spacing, a 3 h cache, 150 searches a day, a `wg0` guard and cookie refresh. |
 | Search | `search/mamSearch.ts`, `details.ts`, `onMam.ts`, `browse.ts`, `availability.ts`, `suggest.ts` | `mamSearch` groups torrents into books and ranks them. `details` adds covers and descriptions for books on screen. `browse` builds author and series pages from Audible. |
@@ -87,7 +94,11 @@ Server: `packages/server/src`
 | Import | `library/importer.ts`, `library/hardlinkCheck.ts`, `audiobookshelf/client.ts` | Builds the folder layout, writes `metadata.json`, saves the cover and triggers an ABS scan. |
 | Covers | `coverFetch.ts`, `routes/covers.ts` | An allowlist of hosts, every redirect re-checked, WebP cache. |
 | Tidy up | `tidy/propose.ts` (rules, pure functions), `tidy/service.ts` (scan/apply/undo) | See below. |
-| Mousetraps | `mousetrap/service.ts`, `routes/mousetraps.ts` | |
+| Mousetraps | `mousetrap/service.ts`, `routes/mousetraps.ts` | `autoAdd` applies the safety limits. |
+| Account check | `requests/accountCheck.ts` | Pure functions; `pendingSince` adds downloads since the last stats. |
+| Torrent clients | `torrent/client.ts`, `torrent/transmission.ts`, `torrent/deluge.ts`, `qbittorrent/client.ts` | |
+| In your library | `library/owned.ts`, `routes/library.ts` | |
+| Notifications, Kindle | `notify/notifier.ts`, `kindle/sender.ts`, `routes/delivery.ts` | |
 
 Shared: `packages/shared/src`. `types.ts` has every API type, `language.ts` has languages and `sameAuthor`, and `match.ts` has fuzzy title/author scoring.
 Web: `packages/web/src`. Views are in `views/`; settings panels are in `components/settings/`; `api.ts` is the single API client; `session.ts` holds the signed-in profile.
@@ -120,6 +131,6 @@ or the wrong book in the right series. Start from real cases.
 ```
 npm run typecheck && npm test && npm run build
 ```
-116 tests passed at 343df64. When a server change needs a rollout, write the server prompt:
+144 tests passed on `mousesearch-ideas`. When a server change needs a rollout, write the server prompt:
 pull, back up `lectern.db`, rebuild only the `lectern` container, check the logs, and
 report.
