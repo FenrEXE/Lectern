@@ -76,6 +76,12 @@ docker build -t lectern .
   100 results, cached 3 hours and shared by all profiles. Results are filtered
   (language, title/author/series match), grouped into books and ordered without
   asking MAM again. Opening a found book costs nothing.
+- **Not on MAM yet** (`search/notOnMam.ts`, `GET /api/search/not-on-mam`): after a
+  search, books Audible/Google know (score ≥ 0.6, the profile's language) that the
+  saved MAM answer doesn't have (same title and writer, or a pack covering the
+  number) are listed so a mousetrap can be set. Reads only the saved MAM search,
+  never sends one; nothing is shown without it. When MAM sent its 100-result
+  maximum the list is "Not in these results" (`partial`).
 - **At most 150 MAM searches a day** (`DAILY_SEARCH_LIMIT`; cache hits don't
   count). One queue, at least 2 seconds between requests.
 - Author/series pages never contact MAM on their own. "Check what's on MAM"

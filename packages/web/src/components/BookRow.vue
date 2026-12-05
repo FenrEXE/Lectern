@@ -50,7 +50,7 @@ defineEmits<{ open: [] }>();
       <span class="row__meta row__small">
         {{ [book.publishedYear, kind === 'audiobook' ? duration(book.durationMinutes) : undefined].filter(Boolean).join(' · ') }}
       </span>
-      <span v-if="missing" class="row__mam">Not found on MAM</span>
+      <span v-if="missing" class="badges row__badges"><span class="badge badge--quiet">Not on MAM yet</span></span>
       <span v-if="torrent" class="row__mam">{{ mamLine() }}</span>
       <span v-if="owned || pack || torrent?.freeleech || torrent?.snatched" class="badges row__badges">
         <span v-if="owned" class="badge badge--ok">{{ owned === 'library' ? 'In your library' : 'Added, on its way' }}</span>
@@ -94,5 +94,5 @@ defineEmits<{ open: [] }>();
 .row__small:empty { display: none; }
 .row__mam { margin-top: 2px; font-size: 12px; color: var(--text-muted); }
 .row__badges { margin-top: 4px; }
-.row--missing { opacity: 0.55; }
+.row--missing { opacity: 0.8; }
 </style>

@@ -1,4 +1,5 @@
 // GET  /api/search?q=...&kind=audiobook    search MAM (one request, or none if cached)
+// GET  /api/search/not-on-mam?q=...&kind=  books Audible/Google know that that search didn't find (never MAM)
 // POST /api/books/details {kind, books}    covers and details for found books (never MAM)
 // POST /api/availability {book, kind}      find a book from Audible/Google on MAM (author/series pages)
 // POST /api/onmam {kind, query, books}     "Check MAM" for a whole author or series page: one search
@@ -7,6 +8,7 @@ import { z } from 'zod';
 import {
   type AvailabilityResponse,
   type DetailsResponse,
+  type NotOnMamResponse,
   type OnMamResponse,
   type SearchResponse,
 } from '@lectern/shared';
@@ -15,6 +17,7 @@ import { checkAvailability } from '../search/availability.js';
 import { bookDetails, MAX_DETAILS } from '../search/details.js';
 import { searchMam } from '../search/mamSearch.js';
 import { checkOnMam } from '../search/onMam.js';
+import { notOnMam } from '../search/notOnMam.js';
 import type { SuggestDeps } from '../search/suggest.js';
 
 const kind = z.enum(['audiobook', 'ebook']).default('audiobook');
@@ -71,6 +74,18 @@ export function searchRoutes(app: FastifyInstance, deps: SuggestDeps & { mam: Ma
       language: req.user!.language,
       cachedOnly: parsed.data.cached === '1',
     });
+  });
+
+  app.get('/api/search/not-on-mam', async (req, reply): Promise<NotOnMamResponse | void> => {
+    const parsed = suggestQuery.safeParse(req.query);
+    if (!parsed.success) return reply.code(400).send({ error: parsed.error.issues[0]?.message ?? 'Bad request' });
+    try {
+      return await notOnMam({ ...deps, log: req.log }, parsed.data.q, parsed.data.kind, { language: req.user!.language });
+    } catch (err) {
+      // Only an extra: never break the search page over it.
+      req.log.warn({ err: (err as Error).message }, 'Not-on-MAM lookup failed');
+      return { books: [], checked: false, partial: false };
+    }
   });
 
   app.post('/api/books/details', async (req, reply): Promise<DetailsResponse | void> => {
